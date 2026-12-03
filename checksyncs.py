@@ -740,6 +740,16 @@ def restetcd(leader,leaderip, myhost,myhostip):
             synckeys(leaderip, myhostip, 'Partner', 'Partner')
         else:
             synckeys(leaderip,myhostip, sync,sync)
+    # QSD5.365: users and groups created or changed on the leader while this node was down were never copied to it: the
+    # request is pruned once the ActivePartners acked (this node was not one) and only syncall (initial requests) ran the
+    # full user/group copy. A returning node ('syncrequests only') now runs it too, like a joining one.
+    try:
+        usrfninit(leader,leaderip, myhost,myhostip)
+        usersyncall('pullavail')
+        grpfninit(leader,leaderip, myhost,myhostip)
+        groupsyncall('pullavail')
+    except Exception as e:
+        print('restetcd: user/group sync on return failed', repr(e))
  
 runcmd={'Snapperiod':'etctocron'} 
 synctypes={'syncinit':syncinit, 'syncrequest':syncrequest, 'syncall':syncall , 'restetcd': restetcd}
