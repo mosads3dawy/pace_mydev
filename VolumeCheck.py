@@ -75,11 +75,11 @@ def registered(name, etcds):
             return True
     return False
 
-def sharesummary(pool, name):
+def sharesummary(pool, name, kind='smb'):
     # the SUMMARY field of /<pool>/smb.<name> as getvols.sh prints it (pool/name/readv/brows/writev/admin/writea/ip/sub/
     # status), '' when the file or the line is missing
     try:
-        with open('/'+pool+'/smb.'+name) as f:
+        with open('/'+pool+'/'+kind+'.'+name) as f:
             for i, line in enumerate(f):
                 if i > 1:
                     break
@@ -90,7 +90,7 @@ def sharesummary(pool, name):
         pass
     return ''
 
-def current(res):
+def current(res, kind='smb'):
     # QSD5.352 r9 (prover D5, validator r8 R3): a dirty volume is acted on only while its share file still says what this
     # pass read.  getvols.sh runs before the per-address work; a home changed (VolumeChangeHOME), disabled or deleted in
     # between was handled with the OLD line: its old record was written back to the leader and cifs.py started the old
@@ -98,7 +98,7 @@ def current(res):
     reslist = res.split('/')
     if len(reslist) < 2:
         return False
-    return sharesummary(reslist[0], reslist[1]) == res
+    return sharesummary(reslist[0], reslist[1], kind) == res
 
 def getdirtyvols(vtype, etcds, replis, dockers):
     global leader, leaderip, myhost, myhostip, etcdip
@@ -190,7 +190,7 @@ def nfsnew( etcds, replis, dockers):
    # QSD5.362: as in cifs() and homes(): a dirty NFS volume is acted on only while its share file still says what this pass read.
    # A delete (nfsremove.sh drops the etcd record before the exports file) raced this pass: the record was written back and nfsnew.sh
    # put the address on cmynode again after the volume was gone (test 646 step 6).
-   if not current(res):
+   if not current(res, 'exports'):
      print('share file changed since this pass read it, left to the next pass', res)
      return
    print('update',reslist[1])
