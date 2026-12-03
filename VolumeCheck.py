@@ -187,6 +187,12 @@ def nfsnew( etcds, replis, dockers):
  print('cccccccccccccccccccccccccccccc')
  def one(res):
    reslist=res.split('/')
+   # QSD5.362: as in cifs() and homes(): a dirty NFS volume is acted on only while its share file still says what this pass read.
+   # A delete (nfsremove.sh drops the etcd record before the exports file) raced this pass: the record was written back and nfsnew.sh
+   # put the address on cmynode again after the volume was gone (test 646 step 6).
+   if not current(res):
+     print('share file changed since this pass read it, left to the next pass', res)
+     return
    print('update',reslist[1])
    cmdline = '/TopStor/undockerthis.sh '+reslist[getippos('nfs')]
    result = subprocess.run(cmdline.split(),stdout=subprocess.PIPE).stdout.decode('utf-8')
