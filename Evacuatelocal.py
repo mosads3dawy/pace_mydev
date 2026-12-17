@@ -34,7 +34,7 @@ def delhostkeys(etcdip, hostn):
  lines = out[:-1].split('\n') if out.endswith('\n') else out.split('\n')
  count = 0
  for key, value in zip(lines[0::2], lines[1::2]):
-  if key.startswith(KEEP_PREFIXES):
+  if key.startswith(KEEP_PREFIXES) and not key.startswith('sync/log/initial/'):    # QSD5.366: the removed node's log initial-sync mark goes too (sheet 2979: no sync/* key with /H2)
    continue
   if pat.search(key) or pat.search(value):
    try:
