@@ -30,7 +30,7 @@ def do(leaderip,myhost, *args):
  setall(leaderip, myhost,args[-2],evacip,args[-1])
  dels(discip,'possible', args[-2])
  dels(leaderip,"", args[-2])
- #logmsg.sendlog('Evacuaesu01','info',args[-1],args[-2])
+  # QSD5.366: Evacuaesu01 is logged by Evacuatebyleader.setall (leader evacuating itself) / Evacuatelocal.py
 
 if __name__=='__main__':
  do(*sys.argv[1:])

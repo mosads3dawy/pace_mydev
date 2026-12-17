@@ -73,6 +73,16 @@ def setall(hostn,*arg):
     delhostkeys(myip, hostn)
     if leader == myhost and leaderip and leaderip != myip:
      delhostkeys(leaderip, hostn)      # the leader's cluster etcd is the one every node copies
+    if leader == myhost and leaderip:
+     # QC 2979 (QX-382 step 1): a follower evacuation never logged Evacuaesu01 (the sendlog in Evacuate.py / Evacuateleader.py is
+     # commented out, Evacuatebyleader.py covers only the leader evacuating itself).  Logged here once, by the leader only,
+     # after the cleanup; the request is acknowledged by every node but only the leader reaches this line.
+     try:
+      import logmsg
+      logmsg.initlog(leaderip, myhost)
+      logmsg.sendlog('Evacuaesu01','info',arg[-1] if arg else 'admin',hostn)
+     except Exception as e:
+      print('evacuate: success log not sent', repr(e)[:120])
 
 if __name__=='__main__':
  setall(*sys.argv[1:])
