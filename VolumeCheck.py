@@ -220,6 +220,11 @@ def cifs( etcds, replis, dockers):
    print('update',reslist[1])
    cmdline = '/TopStor/undockerthis.sh '+reslist[7]
    result = subprocess.run(cmdline.split(),stdout=subprocess.PIPE).stdout.decode('utf-8')
+   # QSD5.367 (test 2995 QX-411): undockerthis.sh takes a while; a volume changed (VolumeChangeCIFS removes its share file first)
+   # in the meantime must not get its old record written back and its old address started again
+   if not current(res):
+     print('share file changed while the old container was removed, left to the next pass', res)
+     return
    if 'DOMAIN' in str(res):
     left='volumes/CIFS_'+reslist[9]+'/'+myhost+'/'+'/'.join(reslist[0:2])
    else:
