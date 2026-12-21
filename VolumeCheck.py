@@ -206,6 +206,15 @@ def nfsnew( etcds, replis, dockers):
    put(etcdip,'dirty/volume','0')
  runbygroup(sorted(dirtyset), lambda r: r.split('/')[getippos('nfs')], one)
 
+def undocker(reslist, vtype):
+    # QSD5.368 (test 3035): the old container of the address is removed only when it does not already serve what
+    # cifs.py would start (VolumeChangeHOME / VolumeChangeCIFS may have just started it)
+    cmdline = ['/TopStor/cifs.py','serving',leaderip,reslist[0],reslist[7],reslist[8],vtype]
+    if subprocess.run(cmdline,stdout=subprocess.PIPE,stderr=subprocess.PIPE).returncode == 0:
+        print('share of', reslist[7], 'is already served, container kept')
+        return
+    subprocess.run(['/TopStor/undockerthis.sh', reslist[7]],stdout=subprocess.PIPE)
+
 def cifs( etcds, replis, dockers):
  global leader, leaderip, myhost, myhostip, etcdip
  dirtyset = getdirtyvols('cifs', etcds, replis, dockers)
@@ -218,8 +227,7 @@ def cifs( etcds, replis, dockers):
      print('share file changed since this pass read it, left to the next pass', res)
      return
    print('update',reslist[1])
-   cmdline = '/TopStor/undockerthis.sh '+reslist[7]
-   result = subprocess.run(cmdline.split(),stdout=subprocess.PIPE).stdout.decode('utf-8')
+   undocker(reslist, 'CIFS')
    # QSD5.367 (test 2995 QX-411): undockerthis.sh takes a while; a volume changed (VolumeChangeCIFS removes its share file first)
    # in the meantime must not get its old record written back and its old address started again
    if not current(res):
@@ -256,8 +264,7 @@ def homes(etcds, replis, dockers):
      print('share file changed since this pass read it, left to the next pass', res)
      return
    print('update',reslist[1])
-   cmdline = '/TopStor/undockerthis.sh '+reslist[7]
-   result = subprocess.run(cmdline.split(),stdout=subprocess.PIPE).stdout.decode('utf-8')
+   undocker(reslist, 'HOMEE')
    left='volumes/HOMEE/'+myhost+'/'+'/'.join(reslist[0:2])
    put(leaderip, left,res)
    dosync('sync/volumes/_'+myhost+'/request','volumes_'+str(stamp()))

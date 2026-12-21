@@ -15,7 +15,66 @@ os.environ['ETCDCTL_API']= '3'
 # interface it scans on is removed, e.g. the bond0 rebuild of docker_setup.sh or any 'nmcli conn down/up cmynode')
 NMAP = 'nmap --max-rtt-timeout 500ms --host-timeout 5s -n -p '
 NMAPTIMEOUT = 15
+# QSD5.368 (test 3035, step 15136): a node is declared lost only when it does not answer for CONFIRM seconds in a row while
+# this node's own network is up.  heartbeat.py took a 3 s outage of this node's own bond0 (a connection re-activation) for
+# a dead leader: two probes 1 s apart, then a take over of a live leader (split brain).
+CONFIRM = 10
 
+
+def mynetworkok():
+  # this node's own address is on an interface and, for a bond with ports, the bond has carrier.  An unknown answer
+  # (no address known, 'ip' failed) counts as ok, so a failure is still detected.
+  global myhostip
+  if not myhostip:
+    return True
+  try:
+    out = subprocess.check_output(['ip','-o','-4','addr','show'],timeout=10).decode('utf-8')
+  except Exception:
+    return True
+  devs = [ l.split()[1] for l in out.splitlines() if len(l.split()) > 3 and l.split()[3].split('/')[0] == myhostip ]
+  if not devs:
+    return False
+  dev = devs[0].split('@')[0]
+  try:
+    with open('/sys/class/net/'+dev+'/bonding/slaves') as f:
+      if not f.read().strip():
+        return True
+    with open('/sys/class/net/'+dev+'/carrier') as f:
+      return f.read().strip() == '1'
+  except Exception:
+    return True
+
+def answers(hostip, port='2379'):
+  try:
+    res=subprocess.check_output((NMAP+port+' '+hostip).split(),stderr=subprocess.STDOUT,timeout=NMAPTIMEOUT).decode('utf-8')
+  except Exception:
+    res=''
+  if 'Host is up' in res:
+    return True
+  try:
+    subprocess.check_output(['ping','-c','1','-w','1',hostip],stderr=subprocess.STDOUT,timeout=5)
+    return True
+  except Exception:
+    return False
+
+def reallylost(host, hostip):
+  # True only when hostip stays silent for CONFIRM seconds while this node's own network is up the whole time.
+  # False: it answered, or this node is the one that is cut off (checked again in the next loop).
+  if not hostip or hostip == '_1':
+    return False
+  start = stamp()
+  while True:
+    if not mynetworkok():
+      print('my own network is down: not declaring', host, 'lost')
+      with open('/root/heartproblem','a') as f:
+        f.write('\nown network down at '+str(stamp())+', '+host+' not declared lost\n')
+      sleep(1)
+      return False
+    if answers(hostip):
+      return False
+    if stamp() - start >= CONFIRM:
+      return mynetworkok()
+    sleep(1)
 
 def dosync(*args):
   global etcd, leader ,leaderip, myhost, myhostip, nextleader, nextleaderip
@@ -189,7 +248,11 @@ def heartbeat(*args):
             continue
         knownsn = len(knowns)
         if tries < 10: 
-           hostlost(leader, leaderip)
+           # no 'ready' answer from etcd: this is also what a node without its own network sees
+           if mynetworkok() and (myhost == leader or reallylost(leader, leaderip)):
+              hostlost(leader, leaderip)
+           else:
+              print('no ready list: own network down, or the leader is not confirmed lost')
         elif myhost == leader:
            leadernextlead(knowns)
         for known in knowns:
@@ -233,6 +296,9 @@ def heartbeat(*args):
                 print('nmap doubt but ping answers', host, hostip)
                 continue
             if 'ok' not in str(result):
+                if not reallylost(host, hostip):
+                    print('not confirmed lost', host, hostip)
+                    continue
                 with open('/root/heartproblem','a') as f:
                         f.write('OK:\n'+host+' '+res)
                 hostlost(host, hostip)
