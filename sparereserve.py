@@ -7,7 +7,8 @@
 # Idea of upstream QSD5.352-r10s sparereserved(), for every flavour; the membership is read from the label on the disk
 # itself (zdb -l), so it does not depend on etcd keys, on the pool being importable here or on the device name.
 # A disk is reserved when
-#   'zpool status' of this node names it;
+#   'zpool status' of this node names it (a disk named only as the old path, 'was ...', of a missing leg: only while it
+#     still carries a label; a blanked disk may take its old place again);
 #   its label belongs to a pool that is not destroyed and not imported here: exported, waiting for a take-over, its owner
 #     lost, or imported on another node.  (Free again: a stale leg of a pool imported here, or of a pool imported on a
 #     ready node whose current id, ActPool/<pool>, is another one; a deleted pool, destroyedpool/<pool>);
@@ -111,11 +112,13 @@ def reserved(leaderip, allinfo, names, log=False):
    destroyed = set(p for p, v in destroyed.items() if v not in ('_1', '-1', '', 'None'))
    elsewhere = set(p for p, v in allinfo.get('pools', {}).items()
                    if p != 'pree' and str(v.get('host')) in ready and p not in imported)
-   instatus = set()
+   instatus, wasnamed, last = set(), set(), ''
    for word in status.split():
+    names_ = wasnamed if last == 'was' else instatus
     if word.startswith('/dev/'):
-     instatus.add(os.path.realpath(word))
-    instatus.add(re.sub(r'-part[0-9]+$', '', word.rsplit('/', 1)[-1]))
+     names_.add(os.path.realpath(word))
+    names_.add(re.sub(r'-part[0-9]+$', '', word.rsplit('/', 1)[-1]))
+    last = word
    for n in names:
     devs = set(os.path.realpath(d) for d in [BYID+n]+partitions(BYID+n))
     if n in instatus or devs & instatus:
@@ -131,6 +134,9 @@ def reserved(leaderip, allinfo, names, log=False):
     claims = labels(n)
     if claims is None:
      why[n] = 'unknown: its label cannot be read on this node'
+     continue
+    if (n in wasnamed or devs & wasnamed) and any(c[2] != DESTROYED for c in claims):
+     why[n] = 'the disk of a missing leg of an imported pool, still labelled'
      continue
     for pool, guid, state in claims:
      if state == DESTROYED or pool in destroyed or pool in imported:
