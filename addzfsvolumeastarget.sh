@@ -61,8 +61,13 @@ do
  then
   # QSD5.377: the backstore of exactly this volume (a search for $disk alone read zd16 as zd1)
   targetcli ls backstores/block | grep -F "o- $diskids " && break
-  echo targetcli backstores/block create $diskids /dev/$disk
-  targetcli backstores/block create $diskids /dev/$disk
+  # QSD5.379 (test 3065): a LUN keeps its SCSI serial over a take-over (stored on the zvol, lunmap.py)
+  serial=`/pace/lunmap.py serial $pool $vol`
+  [ -n "$serial" ] && serial="wwn=$serial"
+  echo targetcli backstores/block create $diskids /dev/$disk $serial
+  targetcli backstores/block create $diskids /dev/$disk $serial
+  # the product name the initiator sees must not be the backstore name (it holds the node and device names)
+  targetcli backstores/block/$diskids set attribute emulate_model_alias=0 >/dev/null 2>&1
   targetcli ls backstores/block | grep -F "o- $diskids " && break
  fi
  if [ `date +%s` -ge $deadline ]
@@ -96,13 +101,19 @@ do
  [ $nomap -eq 1 ] && break
  mapped && break
  used=`targetcli $acl ls | sed -n 's/.*o- mapped_lun\([0-9]*\) .*/\1/p'`
- nextlun=0
- while echo "$used" | grep -qx $nextlun; do nextlun=$((nextlun+1)); done
+ # QSD5.379 (test 3065, QX-554): the number stored on the zvol first; numbers stored for other volumes are left to them
+ usedcsv=`echo $used | tr ' ' ','`
+ nextlun=`/pace/lunmap.py pick $pool $vol $ipaddr $target $usedcsv`
+ case "$nextlun" in
+  ''|*[!0-9]*) nextlun=0
+   while echo "$used" | grep -qx $nextlun; do nextlun=$((nextlun+1)); done ;;
+ esac
  echo targetcli $acl create mapped_lun=$nextlun tpg_lun_or_backstore=/backstores/block/$diskids write_protect=0
  targetcli $acl create mapped_lun=$nextlun tpg_lun_or_backstore=/backstores/block/$diskids write_protect=0
 done
 mapfail=0
 [ $nomap -eq 1 ] || mapped || { mapfail=1; echo "$diskids could not be mapped to $target"; }
+/pace/lunmap.py record $pool $vol
 targetcli iscsi/iqn${iqn}/${tpg} set attribute demo_mode_write_protect=0 
 targetcli iscsi/iqn${iqn}/${tpg} set attribute cache_dynamic_acls=1
 # only the initiators listed on the LUN (the acls created above) may log in: generate_node_acls=1 gave every other IQN a dynamic ACL with all LUNs mapped

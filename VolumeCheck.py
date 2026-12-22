@@ -5,6 +5,7 @@ from etcdput import etcdput as put
 from etcddel import etcddel as dels 
 #from broadcasttolocal import broadcasttolocal 
 from time import time as stamp
+import lunmap
 from glob import glob
 import json
 from concurrent.futures import ThreadPoolExecutor
@@ -307,6 +308,11 @@ def iscsi(etcds, replis):
  cmdline = '/TopStor/getvols.sh iscsi'
  result = subprocess.run(cmdline.split(),stdout=subprocess.PIPE).stdout.decode('utf-8').split('\n')
  result = [x for x in result if 'pdhc' in x]
+ # QSD5.379 (test 3065): the LUN numbers and serials served now are stored on the zvols (also for LUNs of older versions)
+ try:
+  lunmap.record_all(result)
+ except Exception as e:
+  print('lunmap failed', e)
  for res in result:
   reslist=res.split('/')
   print('reslist1',reslist[1])
