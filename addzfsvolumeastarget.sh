@@ -107,5 +107,7 @@ else
  echo chap off for $target
 fi
 targetcli iscsi/iqn.2016-03.com.$ipdom:data/${tpg}/portals create $ipaddr $portalport 
+# QSD5.375 (QX-540): a portal port other than the installed ones was closed by firewalld (create, change, take-over)
+/pace/iscsiportfw.sh open $portalport
 targetcli saveconfig
  #targetcli saveconfig /pacedata/targetconfig
