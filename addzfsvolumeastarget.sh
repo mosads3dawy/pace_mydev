@@ -45,8 +45,13 @@ targetcli ls iscsi/ | grep ".$ipdom:data" &>/dev/null
 if [ $? -ne 0 ]; then
  targetcli iscsi/ create iqn.2016-03.com.${ipdom}:data &>/dev/null
 fi
+# QSD5.377: one LUN is served at a time.  volumes/create and VolumeCheck.py can run this script for the same LUN at the
+# same moment: both saw it not mapped and it was mapped twice (two mapped LUN numbers on one backstore).
+exec 8>/root/addzfsvol.lock
+flock -w 120 8 || echo addzfsvolumeastarget: no lock after 120 s, going on
 pdisk=`targetcli ls backstores/block`
-echo $pdisk | grep $disk 
+# QSD5.377: the backstore of exactly this volume (a search for $disk alone read zd16 as zd1)
+echo "$pdisk" | grep -F "o- $diskids "
 if [ $? -ne 0 ];
 then 
  targetcli backstores/block create $diskids /dev/$disk
@@ -61,16 +66,26 @@ targetcli iscsi/iqn.2016-03.com.$ipdom:data/${tpg}/portals delete 0.0.0.0 3260
 targetcli iscsi/iqn${iqn}/${tpg}/luns/ create /backstores/block/$diskids  
 targetcli iscsi/iqn${iqn}/${tpg}/acls/ create $target
 echo targetcli iscsi/iqn${iqn}/${tpg}/acls/ create $target
-cluns=`targetcli iscsi/iqn${iqn}/${tpg}/acls/$target ls`
-echo $cluns | grep $diskids 
-if [ $? -ne 0 ];
-then
- # the number of LUNs already mapped for this initiator (the old 'echo $cluns | wc -l' always counted one line = 1)
- nextlun=`targetcli iscsi/iqn${iqn}/${tpg}/acls/$target ls | grep -c mapped_lun`
- echo targetcli iscsi/iqn${iqn}/${tpg}/acls/$target = $nextlun
- targetcli iscsi/iqn${iqn}/${tpg}/acls/$target create mapped_lun=$nextlun tpg_lun_or_backstore=/backstores/block/$diskids write_protect=0
- echo targetcli iscsi/iqn${iqn}/${tpg}/acls/$target create mapped_lun=$nextlun tpg_lun_or_backstore=/backstores/block/$diskids write_protect=0
-fi
+# QSD5.377 (QX-550): a new mapping takes the LOWEST FREE mapped LUN number of this initiator (the number of mapped LUNs
+# is a used number after an earlier LUN was deleted: the create failed and the new LUN was never mapped).  Existing
+# mappings keep their numbers.
+acl=iscsi/iqn${iqn}/${tpg}/acls/$target
+mapped() { targetcli $acl ls | grep -qF "block/$diskids "; }
+# This_lun_is_not_mapped (an empty initiator list): no initiator, nothing to map and no failure
+nomap=0
+[ "$target" = This_lun_is_not_mapped ] && nomap=1
+for try in 1 2 3
+do
+ [ $nomap -eq 1 ] && break
+ mapped && break
+ used=`targetcli $acl ls | sed -n 's/.*o- mapped_lun\([0-9]*\) .*/\1/p'`
+ nextlun=0
+ while echo "$used" | grep -qx $nextlun; do nextlun=$((nextlun+1)); done
+ echo targetcli $acl create mapped_lun=$nextlun tpg_lun_or_backstore=/backstores/block/$diskids write_protect=0
+ targetcli $acl create mapped_lun=$nextlun tpg_lun_or_backstore=/backstores/block/$diskids write_protect=0
+done
+mapfail=0
+[ $nomap -eq 1 ] || mapped || { mapfail=1; echo "$diskids could not be mapped to $target"; }
 targetcli iscsi/iqn${iqn}/${tpg} set attribute demo_mode_write_protect=0 
 targetcli iscsi/iqn${iqn}/${tpg} set attribute cache_dynamic_acls=1
 # only the initiators listed on the LUN (the acls created above) may log in: generate_node_acls=1 gave every other IQN a dynamic ACL with all LUNs mapped
@@ -111,3 +126,5 @@ targetcli iscsi/iqn.2016-03.com.$ipdom:data/${tpg}/portals create $ipaddr $porta
 /pace/iscsiportfw.sh open $portalport
 targetcli saveconfig
  #targetcli saveconfig /pacedata/targetconfig
+# QSD5.377: the caller reports a LUN that is not mapped to its initiator
+exit $mapfail
