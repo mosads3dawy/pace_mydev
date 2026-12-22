@@ -10,6 +10,9 @@ cd /pace
 # in-flight I/O on already-mapped disks is undisturbed.
 /sbin/iscsiadm -m session --rescan 2>/dev/null
 needrescan=0;
+# QX-534: a node record that a power cut left empty makes every later login fail ('No records found') and the returned
+# node never sees the shared disks again: such records are removed, the discovery below writes them anew
+find /var/lib/iscsi/nodes /var/lib/iscsi/send_targets -type f -empty -delete 2>/dev/null
 # Authoritative list of portals we are already logged in to, from the live
 # session table (not from --rescan's log text, which isn't safe to grep: a
 # format mismatch there would make an already-connected target look "new"
