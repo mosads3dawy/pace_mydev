@@ -1,0 +1,179 @@
+#!/usr/bin/python3
+# Which "free" disks must NOT be taken by an automatic disk selection (spare replacement, take-over cache).
+#
+# The free list is every disk that no ready node reports in one of its pools.  So the legs of a pool whose owner is down
+# also look free, and 'zpool replace -f' overrides ZFS's own "is part of another pool" refusal (QC test 3048 step 15176,
+# QX-534: the leader resilvered its pool over the only reachable leg of the dead follower's pool, which was lost).
+# Idea of upstream QSD5.352-r10s sparereserved(), for every flavour; the membership is read from the label on the disk
+# itself (zdb -l), so it does not depend on etcd keys, on the pool being importable here or on the device name.
+# A disk is reserved when
+#   'zpool status' of this node names it;
+#   its label belongs to a pool that is not destroyed and not imported here: exported, waiting for a take-over, its owner
+#     lost, or imported on another node.  (Free again: a stale leg of a pool imported here, or of a pool imported on a
+#     ready node whose current id, ActPool/<pool>, is another one; a deleted pool, destroyedpool/<pool>);
+#   a pool operation that was just requested uses it (leader key pendingdisk/<disk>, written by fapi);
+#   anything above cannot be determined (fail closed).
+import glob, os, re, subprocess, sys
+from time import sleep, time as stamp
+from etcdgetpy import etcdget as get
+
+BYID = '/dev/disk/by-id/'
+PENDINGSECS = 300
+DESTROYED = '2'          # POOL_STATE_DESTROYED in a label
+RESERVELOG = '/root/sparereserve.log'
+RESERVENOW = '/root/sparereserve.now'
+
+def run(args, secs):
+ # (rc, stdout, stderr); rc None when the command is missing or did not end in time
+ try:
+  r = subprocess.run(['timeout', str(secs)]+args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+ except OSError:
+  return None, '', ''
+ if r.returncode == 124:
+  return None, '', ''
+ return r.returncode, r.stdout.decode('utf-8', 'replace'), r.stderr.decode('utf-8', 'replace')
+
+def partitions(base):
+ return sorted(p for p in glob.glob(base+'-part*') if not p.endswith('-part9'))
+
+def hasgpt(base):
+ try:
+  with open(base, 'rb') as f:
+   head = f.read(8192)
+ except OSError:
+  return False
+ return b'EFI PART' in (head[512:520], head[4096:4104])
+
+def labels(name):
+ # [(pool, guid, state)] of the ZFS labels on disk <name>; None when they cannot be read
+ base = BYID+name
+ if not os.path.exists(base):
+  return None
+ run(['/sbin/blockdev', '--flushbufs', base], 30)   # another node writes these disks
+ parts = partitions(base)
+ if not parts and hasgpt(base):
+  # partitioned by another node, this kernel has not read the table yet
+  run(['/sbin/blockdev', '--rereadpt', base], 30)
+  run(['/usr/bin/udevadm', 'settle'], 30)
+  sleep(1)
+  parts = partitions(base)
+  if not parts:
+   return None
+ claims = []
+ for dev in parts or [base]:
+  run(['/sbin/blockdev', '--flushbufs', dev], 30)
+  rc, out, err = run(['/sbin/zdb', '-l', dev], 30)
+  text = out+err
+  if rc == 2 and 'failed to unpack label' in text and 'failed to read' not in text:
+   continue              # no ZFS label there
+  if rc != 0:
+   return None
+  claim = {}
+  for line in out.split('\n') + ['LABEL']:
+   if line.startswith('LABEL') or line.startswith('---'):
+    if 'name' in claim:   # a spare or cache device has no pool name: nothing of a pool to lose
+     claims.append((claim['name'], claim.get('pool_guid', ''), claim.get('state', '')))
+    claim = {}
+    continue
+   m = re.match(r"^    (name|pool_guid|state):\s*'?([^']*)'?\s*$", line)
+   if m:
+    claim[m.group(1)] = m.group(2)
+ return claims
+
+def rows(leaderip, prefix):
+ # {name: value} under a leader prefix; None when etcd cannot be read
+ res = get(leaderip, prefix, '--prefix')
+ if 'not reachable' in str(res):
+  return None
+ out = {}
+ for row in res:
+  if isinstance(row, (list, tuple)) and len(row) > 1 and str(row[0]).startswith(prefix):
+   out[str(row[0])[len(prefix):]] = str(row[1])
+ return out
+
+def reserved(leaderip, allinfo, names, log=False):
+ # {disk name: reason} for those of <names> that must not be used now
+ names = list(names)
+ why = {}
+ if names:
+  rc, imported, _ = run(['/sbin/zpool', 'list', '-H', '-o', 'name'], 30)
+  src, status, _ = run(['/sbin/zpool', 'status', '-P'], 60)
+  destroyed = rows(leaderip, 'destroyedpool/')
+  actpool = rows(leaderip, 'ActPool/')
+  pending = rows(leaderip, 'pendingdisk/')
+  ready = rows(leaderip, 'ready/')
+  if rc != 0 or src != 0 or None in (destroyed, actpool, pending, ready):
+   why = dict((n, 'unknown: zpool or the leader etcd gave no answer') for n in names)
+  else:
+   imported = set(imported.split())
+   destroyed = set(p for p, v in destroyed.items() if v not in ('_1', '-1', '', 'None'))
+   elsewhere = set(p for p, v in allinfo.get('pools', {}).items()
+                   if p != 'pree' and str(v.get('host')) in ready and p not in imported)
+   instatus = set()
+   for word in status.split():
+    if word.startswith('/dev/'):
+     instatus.add(os.path.realpath(word))
+    instatus.add(re.sub(r'-part[0-9]+$', '', word.rsplit('/', 1)[-1]))
+   for n in names:
+    devs = set(os.path.realpath(d) for d in [BYID+n]+partitions(BYID+n))
+    if n in instatus or devs & instatus:
+     why[n] = 'in an imported pool (zpool status)'
+     continue
+    try:
+     since = float(pending.get(n, 0))
+    except ValueError:
+     since = stamp()
+    if stamp() - since < PENDINGSECS:
+     why[n] = 'used by a pending pool operation'
+     continue
+    claims = labels(n)
+    if claims is None:
+     why[n] = 'unknown: its label cannot be read on this node'
+     continue
+    for pool, guid, state in claims:
+     if state == DESTROYED or pool in destroyed or pool in imported:
+      continue
+     if pool in elsewhere and actpool.get(pool) and actpool[pool] != guid:
+      continue
+     why[n] = 'member of pool '+pool+(' imported on another node' if pool in elsewhere else ' that is not imported')
+     break
+ if log:
+  reservelog(why)
+ return why
+
+def reservelog(why):
+ now = '\n'.join(sorted(k+' '+v for k, v in why.items())) or 'none'
+ try:
+  with open(RESERVENOW) as f:
+   old = f.read()
+ except OSError:
+  old = ''
+ if old == now:
+  return
+ try:
+  with open(RESERVENOW, 'w') as f:
+   f.write(now)
+  with open(RESERVELOG, 'a') as f:
+   f.write(str(stamp())+' reserved now: '+now.replace('\n', '; ')+'\n')
+ except OSError:
+  pass
+
+def labelledhere(pool):
+ # a disk visible on this node carries a label of <pool> (and the label does not say destroyed)
+ for base in glob.glob(BYID+'scsi-*'):
+  if re.search(r'-part[0-9]+$', base):
+   continue
+  if any(c[0] == pool and c[2] != DESTROYED for c in (labels(os.path.basename(base)) or [])):
+   return True
+ return False
+
+if __name__=='__main__':
+ # sparereserve.py <leaderip> <host>: prints the reserved ones of the free disks of <host> (TopStor/fixcachelocality.py)
+ from allphysicalinfo import getall
+ import contextlib
+ leaderip, host = sys.argv[1], sys.argv[2]
+ with contextlib.redirect_stdout(sys.stderr):      # getall() prints
+  allinfo = getall(leaderip)
+  why = reserved(leaderip, allinfo, [n for n, d in allinfo['disks'].items()
+                                     if d.get('host') == host and d.get('pool') == 'pree'])
+ print('\n'.join(why))

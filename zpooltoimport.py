@@ -7,6 +7,7 @@ from etcdgetpy import etcdget as get
 from etcddel import etcddel as dels
 from poolstoimport import getpoolstoimport, initgetpoolstoimport
 from allphysicalinfo import getall 
+from sparereserve import labelledhere
 from time import time as stamp
 from time import sleep
 from ast import literal_eval as mtuple
@@ -343,6 +344,10 @@ def nomemberhere(pool, poolline, owner):
    pass
  if now - since < STALESECS or myhost != leader:
   guardlog('pool '+pool+': no member disk here, not imported (no key removed, '+str(int(now-since))+' s, leader '+str(leader)+')')
+  return
+ # QX-534: a disk here still carries the label of this cluster pool (dead owner, not importable yet): keys kept
+ if str(get(leaderip,'ActPool/'+pool)[0]) != '_1' and labelledhere(pool):
+  guardlog('pool '+pool+': a disk here carries its label, no key removed')
   return
  guardlog('pool '+pool+': no member disk here for '+str(int(now-since))+' s and no ready host lists it: stale keys removed')
  dels(leaderip, poolline[0], str((poolline[0], poolline[1])))

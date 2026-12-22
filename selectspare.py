@@ -16,6 +16,7 @@ from copy import deepcopy
 from allphysicalinfo import getall 
 from time import sleep
 from sendhost import sendhost
+from sparereserve import reserved
 from time import time as stamp
 #from syncpools import syncmypools
 os.environ['ETCDCTL_API']= '3'
@@ -586,6 +587,13 @@ def spare2(*args):
       if pstate not in ('ONLINE', 'DEGRADED') or 'dm-' in anew or not (os.path.exists('/dev/disk/by-id/'+anew) or os.path.exists('/dev/'+anew)):
        sslog('needtoreplace', poolname, rmdiskname, '->', adiskname, 'refused: pool state', repr(pstate), 'or the new disk is not a real disk here')
        continue
+      # QX-534: checked again here, right before the '-f' replace/attach: the request is the leader's and may be old
+      held = reserved(leaderip, allinfo, [anew])
+      if held:
+       sslog('needtoreplace', poolname, rmdiskname, '->', adiskname, 'refused and dropped: the new disk is', held[anew])
+       dels(leaderip,'ask/needtoreplace',adiskname)
+       dels(leaderip,'needtoreplace',adiskname)
+       continue
       forget=subprocess.run(cmdline2,stdout=subprocess.PIPE, stderr=subprocess.PIPE)
       print('forget',forget.returncode)
       print('cmdline2'," ".join(cmdline2))
@@ -646,6 +654,9 @@ def spare2(*args):
     disk = allinfo['disks'][diskname]
     if disk['changeop'] in ['free']:
        alldisks[disk['name']] = disk.copy() 
+ # QX-534: a disk that only looks free (a leg of another pool, of a pool to be taken over, ...) is not offered
+ for name in reserved(leaderip, allinfo, alldisks, log=True):
+    alldisks.pop(name, None)
  for raidname in allinfo['raids']:
     raid = allinfo['raids'][raidname]
     # QSD5.345: the free list AND the spare-cache list (raid 'cache' of the pseudo pool 'pree', putzpool.py) are not raids of
