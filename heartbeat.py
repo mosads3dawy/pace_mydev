@@ -103,6 +103,53 @@ def getnextlead():
  return nextleader , nextleaderip
 
 readyseen = None
+leadernext = ''        # follower: the last nextlead/er '<host>/<ip>' read from the leader's etcd (see followernextlead)
+nextcheck = 0
+
+def followernextlead():
+ # FOLLOWER ONLY, every 30 s.  QSD5.370 (test 3041, QX-521; from upstream b3eb130): the follower's own copy of nextlead/er
+ # could be wrong ('_1') or missing while the leader held the right value, and nothing repaired it, so a later leader loss
+ # found no next leader.  The follower keeps the leader's value in memory and repairs its OWN copy with it; the leader's
+ # etcd is only read.
+ global etcd, leaderip, leadernext, nextcheck
+ if stamp() < nextcheck:
+  return
+ nextcheck = stamp() + 30
+ if etcd == leaderip:
+  return
+ value = str(get(leaderip,'nextlead/er')[0])
+ host, ip = splitnext(value)
+ if not host or not ip:
+  return
+ leadernext = value
+ local = str(get(etcd,'nextlead/er')[0])
+ if local != value:
+  # etcdget answers '_1' for a failed read as well as for a missing key: read once more before writing
+  sleep(1)
+  local = str(get(etcd,'nextlead/er')[0])
+ if local != value:
+  put(etcd, 'nextlead/er', value)
+  with open('/root/heartproblem','a') as f:
+   f.write('\nnextlead/er repaired from the leader: '+local+' -> '+value+'\n')
+
+def fallbacknext(losthost):
+ # The leader is lost and this node's nextlead/er names nobody.  Use the leader's last value kept in memory; else the ready
+ # nodes this node knows (itself included), the lost leader left out, first by name, so every surviving node picks the same
+ # one.  Returns ('', '', why) when nobody is left.
+ host, ip = splitnext(leadernext)
+ if host and ip and host != losthost:
+  return host, ip, 'leader value kept in memory'
+ cands = { myhost: myhostip }
+ for k in get(etcd,'ready','--prefix'):
+  if isinstance(k, (list, tuple)) and len(k) == 2 and str(k[0]).startswith('ready/'):
+   h = str(k[0]).split('/')[1]
+   if 'dhcp' in h and h != losthost and h not in cands:
+    cands[h] = str(k[1])
+ cands.pop(losthost, None)
+ if not cands:
+  return '', '', 'no ready node'
+ host = sorted(cands)[0]
+ return host, cands[host], 'first ready node by name'
 
 def nodeevent(code, severity, *params):
  # QSD5.352 (QC 707, 605, 681): the leader announces a node that is ready again (a return or a join: Partsu01 'Node <host>
@@ -137,9 +184,11 @@ def leadernextlead(knowns):
  else:
   choice = [ o for o in others if o[0] == curhost ][0]
  value = choice[0]+'/'+choice[1]
- if current == value:
+ # a node that is ready AGAIN (a return) may be the next leader already: the value did not change, but it still needs the
+ # sync request, else its own copy is never written
+ if current == value and len(new) == 0:
   return
- print('next leader is now', value, 'it was', current)
+ print('next leader is now', value, 'it was', current, 'new ready nodes', [ n[0] for n in new ])
  put(leaderip, 'nextlead/er', value)
  dels(leaderip,'sync/nextlead/Add_er','--prefix')
  dosync('sync/nextlead/Add_er_'+choice[0]+'::'+choice[1]+'/request','nextlead_'+str(stamp()))
@@ -158,6 +207,10 @@ def hostlost(host, hostip):
                     dels(myhostip, 'vol',host)
                     print('leader lost. nextleader is ',nextleader, 'while my host',myhost)
                     nextleader, nextleaderip =  splitnext(get(etcd,'nextlead/er')[0])
+                    if not nextleader:
+                        nextleader, nextleaderip, why = fallbacknext(host)
+                        with open('/root/heartproblem','a') as f:
+                            f.write('\nnextlead/er names nobody; next leader by fallback ('+why+'): '+str(nextleader)+' '+str(nextleaderip)+'\n')
                     if nextleader:
                         if not nextleaderip:
                             nextleaderip = myhostip if nextleader == myhost else str(get(etcd,'ready/'+nextleader)[0])
@@ -255,6 +308,8 @@ def heartbeat(*args):
               print('no ready list: own network down, or the leader is not confirmed lost')
         elif myhost == leader:
            leadernextlead(knowns)
+        else:
+           followernextlead()
         for known in knowns:
             host = known[0].split('/')[1]
             if host == myhost:
