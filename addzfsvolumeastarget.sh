@@ -27,8 +27,6 @@ lunid=`echo $@ | awk '{print $8}'`
 # container flavour: no udev, the zvol node and its /dev/zvol link are made here (see czvoldev.sh)
 [ -f /TopStor/flavor.sh ] && . /TopStor/flavor.sh
 is_container 2>/dev/null && /pace/czvoldev.sh
-disk=`ls -l /dev/zvol/${pool}/$vol | awk -F'/' '{print $NF}'`
-echo disk $disk
 #chapuser='iqn.1991-05.com.microsoft:desktop-jckvhk3'
 #chapuser='MoatazNegm'
 #chappass='MezoPass1234'
@@ -39,7 +37,6 @@ change=0
 #target='iqn.1994-05.com.redhat:dhcp13038'
 #disk='zd0'
 ipdom=`echo $ipaddr | sed 's/\.//g'`
-diskids=$disk'-'$myhost'-'$vol
 iqn='.2016-03.com.'$ipdom':data'
 targetcli ls iscsi/ | grep ".$ipdom:data" &>/dev/null
 if [ $? -ne 0 ]; then
@@ -49,14 +46,34 @@ fi
 # same moment: both saw it not mapped and it was mapped twice (two mapped LUN numbers on one backstore).
 exec 8>/root/addzfsvol.lock
 flock -w 120 8 || echo addzfsvolumeastarget: no lock after 120 s, going on
-pdisk=`targetcli ls backstores/block`
-# QSD5.377: the backstore of exactly this volume (a search for $disk alone read zd16 as zd1)
-echo "$pdisk" | grep -F "o- $diskids "
-if [ $? -ne 0 ];
-then 
- targetcli backstores/block create $diskids /dev/$disk
- echo targetcli backstores/block create $diskids /dev/$disk
-fi
+# QSD5.378 (test 3062 step 2, QX-551): the backstore of a NEW zvol can fail to be created for a few seconds ('Could not open
+# /dev/zdN': a first open of a zvol fails while a 'zpool import' scan holds the ZFS namespace lock; the udev link can be late
+# too).  It was tried once and the script went on: no LUN, no mapping.  It is now retried until the backstore is listed, for at
+# most 60 s (the other caller waits 120 s for the lock); the device name is read again in every round.
+deadline=$((`date +%s`+60))
+while :
+do
+ disk=
+ [ -e /dev/zvol/${pool}/$vol ] && disk=`ls -l /dev/zvol/${pool}/$vol | awk -F'/' '{print $NF}'`
+ echo disk $disk
+ diskids=$disk'-'$myhost'-'$vol
+ if [ -n "$disk" ]
+ then
+  # QSD5.377: the backstore of exactly this volume (a search for $disk alone read zd16 as zd1)
+  targetcli ls backstores/block | grep -F "o- $diskids " && break
+  echo targetcli backstores/block create $diskids /dev/$disk
+  targetcli backstores/block create $diskids /dev/$disk
+  targetcli ls backstores/block | grep -F "o- $diskids " && break
+ fi
+ if [ `date +%s` -ge $deadline ]
+ then
+  # exit 1: the caller reports the LUN as not mapped; VolumeCheck.py tries again later
+  echo "$vol: backstore not created in 60 s" | tee -a /root/addzfsvol.err
+  exit 1
+ fi
+ sleep 2
+ is_container 2>/dev/null && /pace/czvoldev.sh
+done
 #tpg='tpg'$portalport
 tpg='tpg1'
 

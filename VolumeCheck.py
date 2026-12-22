@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-import subprocess,sys, os
+import subprocess,sys, os, re
 from etcdgetpy import etcdget as get
 from etcdput import etcdput as put 
 from etcddel import etcddel as dels 
@@ -278,6 +278,28 @@ def homes(etcds, replis, dockers):
  runbygroup(sorted(dirtyset), lambda r: r.split('/')[7], one)
 
 
+def unmapped(res, targets):
+    # QSD5.378 (test 3062): True when the backstore of this iSCSI volume exists but an initiator of its list has no mapped LUN
+    # on it (the repair only looked for the volume name anywhere in 'targetcli ls': such a LUN was never mapped again)
+    reslist = res.split('/')
+    if len(reslist) < 6:
+        return False
+    name, ip = reslist[1], reslist[2]
+    wanted = [ x for x in reslist[5].split(',') if x and x != 'This_lun_is_not_mapped' ]
+    if not wanted:
+        return False
+    acls = subprocess.run(['targetcli','ls','/iscsi/iqn.2016-03.com.'+ip.replace('.','')+':data/tpg1/acls'],
+                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL).stdout.decode('utf-8')
+    mapped, iqn = {}, None
+    for line in acls.split('\n'):
+        m = re.search(r'o- (\S+) \.*\s*\[Mapped LUNs:', line)
+        if m:
+            iqn = m.group(1).lower()
+            mapped[iqn] = ''
+        elif iqn and 'o- mapped_lun' in line:
+            mapped[iqn] += line+'\n'
+    return any('-'+name+' (' not in mapped.get(x.lower(), '') for x in wanted)
+
 def iscsi(etcds, replis):
  global leader, leaderip, myhost, myhostip, etcdip
  cmdline = 'targetcli ls '
@@ -293,7 +315,9 @@ def iscsi(etcds, replis):
    put(leaderip, left,res)
    dosync('sync/volumes/_'+myhost+'/request','volumes_'+str(stamp()))
    #broadcasttolocal(left,res)
-  if reslist[1] not in targets:
+  # the volume list is read again before a repair of a mapping: a change or delete may have come in between
+  if reslist[1] not in targets or (unmapped(res, targets) and res in subprocess.run(['/TopStor/getvols.sh','iscsi'],
+                                   stdout=subprocess.PIPE).stdout.decode('utf-8').split('\n')):
    print(reslist)
    cmdline='/TopStor/iscsi.py '+leader+' '+leaderip+' '+myhost+' '+myhostip+' '+etcdip+' '+reslist[0]+' '+reslist[1]+' '+reslist[2]+' '+reslist[3]+' ISCSI '+reslist[4]+' '+reslist[5]+' '+reslist[6]+' '+reslist[7]
    result = subprocess.run(cmdline.split(),stdout=subprocess.PIPE).stdout.decode('utf-8')
