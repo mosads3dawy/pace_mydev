@@ -71,11 +71,13 @@ def labels(name):
   claim = {}
   for line in out.split('\n') + ['LABEL']:
    if line.startswith('LABEL') or line.startswith('---'):
-    if 'name' in claim:   # a spare or cache device has no pool name: nothing of a pool to lose
+    # a spare or cache device has no pool name: nothing of a pool to lose.  A label of txg 0 (a leg that was detached
+    # or never committed) is none for ZFS either (zpool import skips it)
+    if 'name' in claim and claim.get('txg') != '0':
      claims.append((claim['name'], claim.get('pool_guid', ''), claim.get('state', '')))
     claim = {}
     continue
-   m = re.match(r"^    (name|pool_guid|state):\s*'?([^']*)'?\s*$", line)
+   m = re.match(r"^    (name|pool_guid|state|txg):\s*'?([^']*)'?\s*$", line)
    if m:
     claim[m.group(1)] = m.group(2)
  return claims
