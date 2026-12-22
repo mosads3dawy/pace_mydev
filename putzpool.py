@@ -101,6 +101,10 @@ def putzpool():
    zname = b[0]
    b.append(b[0])
    actualdisk=b[0]
+   # QX-534: a pool imported by a by-id scan (take-over of a lost owner's pool) may name a leg 'wwn-0x6001405...': the same
+   # disk as 'scsi-36001405...'.  Unrecognized, the live leg was dropped from the list (name only; actualdisk stays)
+   if b[0].startswith('wwn-0x6001405'):
+    b[0]='scsi-3'+b[0][len('wwn-0x'):]
    if any(drive in str(b[0]) for drive in drives):
     for lss in lsscsi:
      if any('/dev/'+b[0] in lss for drive in drives):

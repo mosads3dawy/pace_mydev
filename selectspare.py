@@ -664,6 +664,9 @@ def spare2(*args):
     # 'replacingroup' on its disk and the exception ended every selectspare pass of the leader, so with one disk on the
     # spare-cache list no pool was healed any more (QC test 712: DEGRADED mirror, hot-added disk never used).
     if 'free' not in raid['name'] and raid.get('pool') != 'pree' and raid['silvering'] == 'no':
+        # QX-534: a raid with no leg listed ONLINE made optimizedisks() raise, which ended the whole pass (no pool healed)
+        if not any(x['changeop'] in ['ONLINE'] for x in raid['disklist']):
+            continue
         diskset = set(raid['disks'])
         faultyreplaceflag = 0
         faultyreplaceflag = solvefaultyreplace(raid)
