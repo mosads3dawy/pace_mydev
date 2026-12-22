@@ -54,12 +54,12 @@ def labels(name):
  parts = partitions(base)
  if not parts and hasgpt(base):
   # partitioned by another node, this kernel has not read the table yet
-  run(['/sbin/blockdev', '--rereadpt', base], 30)
+  rc, _, _ = run(['/sbin/blockdev', '--rereadpt', base], 30)
   run(['/usr/bin/udevadm', 'settle'], 30)
   sleep(1)
   parts = partitions(base)
-  if not parts:
-   return None
+  if not parts and rc != 0:
+   return None           # (a table that was read and is empty: the whole disk is checked below)
  claims = []
  for dev in parts or [base]:
   run(['/sbin/blockdev', '--flushbufs', dev], 30)
