@@ -61,7 +61,8 @@ def publish(ip, tried=None):
         subprocess.run(['targetcli', 'iscsi/iqn.2016-03.com.' + ip.replace('.', '') + ':data/tpg1/portals', 'create', ip, port])
     for port in ports:
         subprocess.run(['/pace/iscsiportfw.sh', 'open', port])
-    subprocess.run(['targetcli', 'saveconfig'], stdout=subprocess.DEVNULL)
+    if tried is not None:      # addzfsvolumeastarget.sh saves the configuration itself
+        subprocess.run(['targetcli', 'saveconfig'], stdout=subprocess.DEVNULL)
 
 if __name__ == '__main__':
     if len(sys.argv) < 3 or sys.argv[1] != 'publish':
