@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+import fcntl
 import subprocess,sys, os, re
 from etcdgetpy import etcdget as get
 from etcdput import etcdput as put 
@@ -443,6 +444,12 @@ def cleanfailed(dockers):
         result = subprocess.run(cmdline.split(),stdout=subprocess.PIPE).stdout.decode('utf-8').split('_result')[1]
         print('dock:',cmdline,'....',result)
         if result in fails:
+            # cifs.py holds the address lock while it checks the join: it reads the reason from this container
+            with open('/TopStordata/cifs.'+dom[0]+'.lock','a') as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX|fcntl.LOCK_NB)
+                except OSError:
+                    continue
             print('cleaning',dom[0],dom[1])
             cmdline = 'docker rm -f '+ dom[1]
             result = subprocess.run(cmdline.split(),stdout=subprocess.PIPE).stdout.decode('utf-8')
