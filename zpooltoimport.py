@@ -145,12 +145,54 @@ def memberimportdir(pool, disks):
 
 STALESECS = 300
 
+# The import decision log (QSD5.389, test 3109, QX-616): a line is written only when a pool's decision CHANGES.  The looper runs
+# a new process every 9 s, so the last decision per pool is kept on disk; the log is rotated to .1 above 5 MB.
+GUARDLOG = '/root/zpooltoimport.log'
+GUARDLAST = '/root/zpooltoimport.last'
+GUARDMAX = 5 * 1024 * 1024
+FORGETSECS = 300   # a decision not repeated for this long is over: the same one coming back later is a change again
+guardround = None  # [(stamp, msg)] of the running zpooltoimport() round
+
 def guardlog(msg):
  print(msg)
+ if guardround is None:
+  guardflush([(stamp(), msg)])
+ else:
+  guardround.append((stamp(), msg))
+
+def guardflush(entries):
+ import fcntl, json
+ pools = {}
+ for when, msg in entries:
+  m = re.search(r'pool (\S+?):? ', msg)
+  pools.setdefault(m.group(1) if m else msg.split(':')[0], []).append((when, msg))
+ if not pools:
+  return
  try:
-  with open('/root/zpooltoimport-guard.log','a') as f:
-   f.write(str(stamp())+' '+msg+'\n')
- except OSError:
+  with open(GUARDLAST,'a+') as f:
+   fcntl.flock(f, fcntl.LOCK_EX)
+   f.seek(0)
+   try:
+    last = json.loads(f.read() or '{}')
+   except ValueError:
+    last = {}
+   now = stamp()
+   last = { k: v for k, v in last.items() if now - v[1] < FORGETSECS }
+   lines = []
+   for pool, got in pools.items():
+    decision = [ re.sub(r'\b[0-9]+ s\b', 'N s', msg) for _, msg in got ]   # a running seconds counter is not a change
+    if pool not in last or last[pool][0] != decision:
+     lines += [ str(when)+' '+msg+'\n' for when, msg in got ]
+    last[pool] = [ decision, now ]
+   if lines:
+    if os.path.exists(GUARDLOG) and os.path.getsize(GUARDLOG) > GUARDMAX:
+     os.replace(GUARDLOG, GUARDLOG+'.1')
+    with open(GUARDLOG,'a') as log:
+     log.write(''.join(lines))
+   f.seek(0)
+   f.truncate()
+   f.write(json.dumps(last))
+ except (OSError, TypeError, IndexError, KeyError):
   pass
 
 def seenbyscan(impdir, poolid):
@@ -359,6 +401,15 @@ def nomemberhere(pool, poolline, owner):
   pass
 
 def zpooltoimport(*args):
+ global guardround
+ guardround = []
+ try:
+  return importround(*args)
+ finally:
+  entries, guardround = guardround, None
+  guardflush(entries)
+
+def importround(*args):
  global leader, leaderip, myhost, myhostip, etcdip
  if args[0]=='init':
      leader = args[1]
