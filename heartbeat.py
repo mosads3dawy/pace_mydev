@@ -132,6 +132,34 @@ def followernextlead():
   with open('/root/heartproblem','a') as f:
    f.write('\nnextlead/er repaired from the leader: '+local+' -> '+value+'\n')
 
+aliascheck = 0
+
+def followeralias():
+ # FOLLOWER ONLY, every 30 s.  QSD5.388 (test 3107, QX-610): the follower's own copy of alias/<host> was only written on a
+ # sync request, so a copy that went stale stayed stale and a later leader showed the wrong node name.  Each alias the leader
+ # holds repairs this node's OWN copy; the leader's etcd is only read and no local key is removed.
+ global etcd, leaderip, aliascheck
+ if stamp() < aliascheck:
+  return
+ aliascheck = stamp() + 30
+ if etcd == leaderip:
+  return
+ for item in get(leaderip,'alias/','--prefix'):
+  # a failed read answers '_1', which is not a (key, value) pair
+  if not isinstance(item, (list, tuple)) or len(item) != 2 or not str(item[0]).startswith('alias/'):
+   continue
+  key, value = str(item[0]), str(item[1])
+  if value in ('', '_1'):
+   continue
+  local = str(get(etcd,key)[0])
+  if local != value:
+   sleep(1)
+   local = str(get(etcd,key)[0])
+  if local != value:
+   put(etcd, key, value)
+   with open('/root/heartproblem','a') as f:
+    f.write('\n'+key+' repaired from the leader: '+local+' -> '+value+'\n')
+
 def fallbacknext(losthost):
  # The leader is lost and this node's nextlead/er names nobody.  Use the leader's last value kept in memory; else the ready
  # nodes this node knows (itself included), the lost leader left out, first by name, so every surviving node picks the same
@@ -310,6 +338,7 @@ def heartbeat(*args):
            leadernextlead(knowns)
         else:
            followernextlead()
+           followeralias()
         for known in knowns:
             host = known[0].split('/')[1]
             if host == myhost:
