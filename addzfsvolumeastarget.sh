@@ -40,6 +40,9 @@ ipdom=`echo $ipaddr | sed 's/\.//g'`
 iqn='.2016-03.com.'$ipdom':data'
 targetcli ls iscsi/ | grep ".$ipdom:data" &>/dev/null
 if [ $? -ne 0 ]; then
+ # QSD5.382 (test 3073): no default portal 0.0.0.0:3260 on a target that has no LUN and no ACL yet (a login on the
+ # address was refused 'not authorized'); the portal is made by iscsiportal.py when the LUNs are mapped
+ targetcli set global auto_add_default_portal=false >/dev/null 2>&1
  targetcli iscsi/ create iqn.2016-03.com.${ipdom}:data &>/dev/null
 fi
 # QSD5.377: one LUN is served at a time.  volumes/create and VolumeCheck.py can run this script for the same LUN at the
@@ -149,9 +152,9 @@ else
  fi
  echo chap off for $target
 fi
-targetcli iscsi/iqn.2016-03.com.$ipdom:data/${tpg}/portals create $ipaddr $portalport 
-# QSD5.375 (QX-540): a portal port other than the installed ones was closed by firewalld (create, change, take-over)
-/pace/iscsiportfw.sh open $portalport
+# QSD5.382: the address and its portal(s) only once every volume of the address is mapped (a serving target: at once);
+# iscsiportal.py also opens the portal port in firewalld (QSD5.375, QC test 3053)
+/pace/iscsiportal.py publish $ipaddr
 targetcli saveconfig
  #targetcli saveconfig /pacedata/targetconfig
 # QSD5.377: the caller reports a LUN that is not mapped to its initiator

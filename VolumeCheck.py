@@ -313,7 +313,8 @@ def iscsi(etcds, replis):
   lunmap.record_all(result)
  except Exception as e:
   print('lunmap failed', e)
- for res in result:
+ vols = result   # QSD5.382: the volumes of this pass
+ for res in vols:
   reslist=res.split('/')
   print('reslist1',reslist[1])
   if reslist[1] not in str(etcds):
@@ -326,7 +327,16 @@ def iscsi(etcds, replis):
                                    stdout=subprocess.PIPE).stdout.decode('utf-8').split('\n')):
    print(reslist)
    cmdline='/TopStor/iscsi.py '+leader+' '+leaderip+' '+myhost+' '+myhostip+' '+etcdip+' '+reslist[0]+' '+reslist[1]+' '+reslist[2]+' '+reslist[3]+' ISCSI '+reslist[4]+' '+reslist[5]+' '+reslist[6]+' '+reslist[7]
-   result = subprocess.run(cmdline.split(),stdout=subprocess.PIPE).stdout.decode('utf-8')
+   subprocess.run(cmdline.split(),stdout=subprocess.PIPE)
+ # QSD5.382 (test 3073): an address is announced when all its volumes are mapped; one that could not be mapped in this
+ # pass must not keep the others unannounced
+ tried = {}
+ for res in vols:
+  f = res.split('/')
+  if len(f) > 5:
+   tried.setdefault(f[2], []).append(f[1])
+ for ip in tried:
+  subprocess.run(['/pace/iscsiportal.py','publish',ip,'--tried',','.join(tried[ip])])
 
 def _runto(cmd, timeout=10, out=True):
     # r9b (validator r9 V7): (returncode, stdout) or None when the command did not end in <timeout> s.  The child is killed
