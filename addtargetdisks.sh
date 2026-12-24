@@ -16,6 +16,7 @@ bootpart=`lsblk -o NAME,MOUNTPOINT | grep boot | awk '{print $1}'`
 bootdisk=${bootpart:2:-1}; 
 echo bootdisk is $bootdisk
 cd /pace
+. /pace/diskserial.sh
 etcdip=`echo $@ | awk '{print $1}'`
 myhost=`echo $@ | awk '{print $2}'`
 actives=`/pace/etcdget.py $etcdip Active --prefix`
@@ -48,7 +49,7 @@ for ddisk in  "${disks[@]}"; do
 		ordinary=`lsscsi -i | grep -w $ddisk | grep -v LIO | awk '{print $NF}'`
 		#scsidisk=`ls -l /dev/disk/by-id/ | grep -w $ddisk | grep -v part | grep scsi | grep -v LIO | grep -v SLS | awk '{print $9}'`
 		scsidisk=`ls -l /dev/disk/by-id/ | grep -w $ddisk | grep -v part | grep scsi-$ordinary | awk '{print $9}'`
-  		targetcli backstores/block create ${ddisk}-${myhost} /dev/disk/by-id/$scsidisk
+  		targetcli backstores/block create name=${ddisk}-${myhost} dev=/dev/disk/by-id/$scsidisk wwn=`diskserial $ddisk`
 		flag=1
 		
 	else
@@ -114,7 +115,7 @@ for ddisk in "${disks[@]}"; do
  echo $currentdisks | grep $devdisk-$myhost &>/dev/null
  if [ $? -ne 0 ]; then
   pdisk=`ls /dev/disk/by-id/ | grep $idisk | grep -v part | grep scsi | head -1`
-  targetcli backstores/block create ${devdisk}-${myhost} /dev/disk/by-id/$pdisk
+  targetcli backstores/block create name=${devdisk}-${myhost} dev=/dev/disk/by-id/$pdisk wwn=`diskserial $devdisk`
   flag=1
  else
   echo $devdisk-$myhost is already created in the backstores/block 

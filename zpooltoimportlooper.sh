@@ -13,6 +13,7 @@ while true
 do
  echo another round
  zpoolto 
+ /pace/reonline.py
  sleep 9 
 done
 
