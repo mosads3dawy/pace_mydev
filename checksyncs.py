@@ -250,6 +250,8 @@ def syncall(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
    except Exception as e:
     failed.add(kind)
     print('syncall: initial sync failed', kind, repr(e))
+ # the admin's second hash has no sync kind of its own: a node with a renewed (empty) etcd copy never got it
+ synckeys(leaderip, myhostip, 'usershashadm/', 'usershashadm/')
  synclog('syncall done, %d kinds copied%s' % (len(kinds-failed), ', failed: '+' '.join(sorted(failed)) if failed else ''))
 
  for done in otherrequests:
