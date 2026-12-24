@@ -185,7 +185,7 @@ def guardflush(entries):
     decision = ' '.join(decision.split())
     if pool not in last or last[pool][0] != decision:
      lines += [ str(when)+' '+msg+'\n' for when, msg in got ]
-    if any(msg == 'pool '+pool+': imported' for _, msg in got):
+    if any(msg in ('pool '+pool+': imported', 'pool '+pool+': already imported') for _, msg in got):
      last.pop(pool, None)   # the decision is finished: the same one at the next take over is logged again
     else:
      last[pool] = [ decision, now ]
@@ -472,9 +472,10 @@ def importround(*args):
   for poolline in needtoimport:
    pool = poolline[0].replace('poolnxt/','')
    if pool in str(pools):
+    guardlog('pool '+pool+': skipped: the cluster pools list still has it')
     continue
    if foreignpool(pool):
-    print('pool of another cluster, not imported', pool)
+    guardlog('pool '+pool+': skipped: pool of another cluster')
     dels(leaderip, 'poolnxt', pool)
     dels(leaderip, 'pools', pool)
     continue
@@ -482,20 +483,20 @@ def importround(*args):
    # raised NameError in every round).  A missing pools/<pool> key reads '_1' (etcdget has no strict argument here): unknown owner.
    owner = str(get(leaderip, 'pools/'+pool)[0])
    if str(get(leaderip,'destroying/'+pool)[0]) != '_1':
-    print('pool is being destroyed, not imported', pool)
+    guardlog('pool '+pool+': skipped: it is being destroyed')
     continue
    if destroyedpool(pool):
-    print('pool was deleted, a stale copy is not imported', pool)
+    guardlog('pool '+pool+': skipped: it was deleted, a stale copy')
     dels(leaderip, 'poolnxt/'+pool)
     continue
    if ownedbylivepeer(pool):
-    print('pool is imported and owned by a live node, not taken over', pool)
+    guardlog('pool '+pool+': skipped: a live node owns it')
     continue
    print('pool to be imported now', pool)
    # the assignment may have been withdrawn since the list was read (DGdestroyPool exports the pool for a moment): a pool that
    # is being destroyed must not be taken over here (QSD5.325)
    if str(get(leaderip,'poolnxt/'+pool)[0]) != myhost:
-    print('assignment of', pool, 'withdrawn, not imported')
+    guardlog('pool '+pool+': skipped: the assignment was withdrawn')
     continue
    poolid = get(leaderip,'ActPool/'+pool)[0]
    if poolid == '_1':
@@ -529,15 +530,18 @@ def importround(*args):
    except OSError:
     pass
    if not byscan and not seenbyscan(impdir, poolid):
-    print('pool', pool, 'id', poolid, 'is not seen by zpool import -d', impdir, ': not imported in this round')
+    guardlog('pool '+pool+': skipped: id '+str(poolid)+' is not seen on the member disks')
     continue
+   if not byscan:
+    guardlog('pool '+pool+': member disks show id '+str(poolid)+': importing')
    cmdline= '/usr/sbin/zpool import -d '+impdir+' '+poolid
    # poolnxt/<pool> is the only trigger of this import: it is deleted only after the import worked (below).  It used to be deleted here,
    # before the import, so one failed first try (the disk session of the survivor was not up yet after a take over) orphaned the pool for ever.
    print(cmdline)
    put(leaderip, 'pools/'+pool,myhost)
-   res = subprocess.run(cmdline.split(),stdout=subprocess.PIPE)
-   result = res.stdout.decode('utf-8')
+   res = subprocess.run(cmdline.split(),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+   why = res.stderr.decode('utf-8','replace').strip()
+   print(why)
    sleep(1)
    cmdline= '/usr/sbin/zpool status  '
    result = subprocess.run(cmdline.split(),stdout=subprocess.PIPE).stdout.decode('utf-8')
@@ -546,6 +550,8 @@ def importround(*args):
     dels(leaderip, 'poolnxt', pool )      # imported: the assignment is done
     if res.returncode == 0:   # not for a second caller that only finds it imported: one line per take over
        guardlog('pool '+pool+': imported')
+    else:
+       guardlog('pool '+pool+': already imported')
     if byscan:
      legpaths(pool)
      import glob
@@ -598,6 +604,7 @@ def importround(*args):
     #cmdline= 'systemctl restart zfs-zed  '
     #result = subprocess.run(cmdline.split(),stdout=subprocess.PIPE).stdout.decode('utf-8')
    else:
+    guardlog('pool '+pool+': import failed (rc '+str(res.returncode)+') '+(why.splitlines() or [''])[0])
     dels(leaderip, 'pools/',pool)         # not imported (yet): poolnxt stays, the next round (9 s) tries again
         
     
