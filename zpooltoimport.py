@@ -168,8 +168,9 @@ def guardflush(entries):
   pools.setdefault(m.group(1) if m else msg.split(':')[0], []).append((when, msg))
  if not pools:
   return
+ # GUARDLAST: one "name<TAB>why" line per pool with an open decision. When it was last repeated is kept beside it in .seen.
  try:
-  with open(GUARDLAST,'a+') as f:
+  with open(GUARDLAST+'.seen','a+') as f:
    fcntl.flock(f, fcntl.LOCK_EX)
    f.seek(0)
    try:
@@ -180,10 +181,14 @@ def guardflush(entries):
    last = { k: v for k, v in last.items() if now - v[1] < FORGETSECS }
    lines = []
    for pool, got in pools.items():
-    decision = [ re.sub(r'\b[0-9]+ s\b', 'N s', msg) for _, msg in got ]   # a running seconds counter is not a change
+    decision = ' | '.join(re.sub(r'\b[0-9]+ s\b', 'N s', msg) for _, msg in got)   # a running seconds counter is not a change
+    decision = ' '.join(decision.split())
     if pool not in last or last[pool][0] != decision:
      lines += [ str(when)+' '+msg+'\n' for when, msg in got ]
-    last[pool] = [ decision, now ]
+    if any(msg == 'pool '+pool+': imported' for _, msg in got):
+     last.pop(pool, None)   # the decision is finished: the same one at the next take over is logged again
+    else:
+     last[pool] = [ decision, now ]
    if lines:
     if os.path.exists(GUARDLOG) and os.path.getsize(GUARDLOG) > GUARDMAX:
      os.replace(GUARDLOG, GUARDLOG+'.1')
@@ -192,6 +197,8 @@ def guardflush(entries):
    f.seek(0)
    f.truncate()
    f.write(json.dumps(last))
+   with open(GUARDLAST,'w') as shown:
+    shown.write(''.join(pool+'\t'+v[0]+'\n' for pool, v in last.items()))
  except (OSError, TypeError, IndexError, KeyError):
   pass
 
@@ -537,6 +544,8 @@ def importround(*args):
    print('result',result)
    if pool in result and poolonline(pool):
     dels(leaderip, 'poolnxt', pool )      # imported: the assignment is done
+    if res.returncode == 0:   # not for a second caller that only finds it imported: one line per take over
+       guardlog('pool '+pool+': imported')
     if byscan:
      legpaths(pool)
      import glob
