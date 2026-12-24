@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-import subprocess,sys, datetime, time
+import os,subprocess,sys, datetime, time
 from etcdgetpy import etcdget as get
 
 # QSD5.349: the read of the table, the read of the Snapperiod records and the install run under the lock that
@@ -9,6 +9,18 @@ from etcdgetpy import etcdget as get
 # runs at once shared /TopStordata/crons.  Not taken in 60 s (or the lock file cannot be opened): it runs without it.
 LOCKFILE = '/TopStordata/cronfile.lock'
 LOCKWAIT = 60
+LOGFILE = '/root/etctocron.log'
+LOGMAX = 5 * 1024 * 1024
+
+def cronlog(msg):
+ print(msg)
+ try:
+  if os.path.exists(LOGFILE) and os.path.getsize(LOGFILE) > LOGMAX:
+   os.replace(LOGFILE, LOGFILE+'.1')
+  with open(LOGFILE,'a') as f:
+   f.write(datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S ')+msg+'\n')
+ except OSError:
+  pass
 
 def cronlock(path=LOCKFILE, wait=LOCKWAIT):
  try:
@@ -41,22 +53,36 @@ def etctocron(leaderip, period='--prefix'):
 def _etctocron(leaderip, period='--prefix'):
  cmdline='/bin/crontab -l'
  crons=subprocess.run(cmdline.split(),stdout=subprocess.PIPE).stdout
- crons=str(crons).replace("b'","").split('\\n')
+ # decoded, not str(bytes): an apostrophe in the table (pgrep -f '...') turned the repr into b"..." and crontab refused it
+ crons=crons.decode('utf-8','replace').split('\n')
  crons=[x for x in crons if 'nowhost' not in x and len(x) > 5 ]
  cronstr=''
  for x in crons:
   cronstr+=x+'\n'
  etccron=get(leaderip,'Snapperiod',period)
+ count = 0
  for x in etccron:
-  cronid = str(x[0].split('/')[4])
-  yleft=str(x[1].split('/TopStor')[0].replace('%',' '))
-  yright=x[1].split('/TopStor')[1].replace('%',' ')
+  # one record that is no schedule is skipped: it must not stop the others from being installed
+  try:
+   cronid = str(x[0].split('/')[4])
+   yleft, yright = str(x[1]).split('/TopStor')[:2]
+  except (IndexError, ValueError):
+   if x != '_1':
+    cronlog('not a schedule record, skipped: '+str(tuple(x) if isinstance(x,(list,tuple)) else x))
+   continue
+  yleft=yleft.replace('%',' ')
+  yright=yright.replace('%',' ')
+  count += 1
   cronstr += yleft+' /TopStor/putcron.sh /TopStor/etcdput.py '+leaderip+' call/'+cronid+' /TopStor'+yright.replace(' ','::')+'\n'
  print(cronstr)
  with open('/TopStordata/crons','w') as f:
   f.write(cronstr)
  cmdline='/bin/crontab /TopStordata/crons'
- subprocess.run(cmdline.split(),stdout=subprocess.PIPE).stdout
+ res = subprocess.run(cmdline.split(),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+ if res.returncode == 0:
+  cronlog('table installed, '+str(count)+' schedule lines')
+ else:
+  cronlog('crontab refused (rc '+str(res.returncode)+'): '+' '.join(res.stderr.decode('utf-8','replace').split()))
 
 if __name__=='__main__':
  etctocron(*sys.argv[1:])
