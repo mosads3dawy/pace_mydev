@@ -243,6 +243,10 @@ def syncall(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
  myinitials = [ x for x in allinitials if 'initial' in str(x)  and '/request/dhcp' not in str(x) ] 
  kinds, failed = set(x[0].split('/')[1] for x in myinitials), set()
  synclog('syncall of %s from %s: %d initial kinds' % (myhost, leaderip, len(kinds)))
+ # the admin's second hash has no sync kind of its own: a node with a renewed (empty) etcd copy never got it
+ synckeys(leaderip, myhostip, 'usershashadm/', 'usershashadm/')
+ # users and groups first: a full copy of every kind takes minutes, and logins must not wait for it
+ myinitials.sort(key=lambda x: x[0].split('/')[1] not in ('user','group'))
  for syncinfo in myinitials:
    kind = syncinfo[0].split('/')[1]
    try:
@@ -250,8 +254,6 @@ def syncall(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
    except Exception as e:
     failed.add(kind)
     print('syncall: initial sync failed', kind, repr(e))
- # the admin's second hash has no sync kind of its own: a node with a renewed (empty) etcd copy never got it
- synckeys(leaderip, myhostip, 'usershashadm/', 'usershashadm/')
  synclog('syncall done, %d kinds copied%s' % (len(kinds-failed), ', failed: '+' '.join(sorted(failed)) if failed else ''))
 
  for done in otherrequests:
