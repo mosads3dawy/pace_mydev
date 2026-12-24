@@ -53,7 +53,7 @@ flock -w 120 8 || echo addzfsvolumeastarget: no lock after 120 s, going on
 # /dev/zdN': a first open of a zvol fails while a 'zpool import' scan holds the ZFS namespace lock; the udev link can be late
 # too).  It was tried once and the script went on: no LUN, no mapping.  It is now retried until the backstore is listed, for at
 # most 60 s (the other caller waits 120 s for the lock); the device name is read again in every round.
-# QSD5.390 (test 3110, QX-619): one line per volume export in /root/iscsitarget.log (rotated above 5 MB).  Never argument 7.
+# QSD5.390 (test 3110, QX-619): a failed export is written to /root/iscsitarget.log (successes: lunlog.py).  Never argument 7.
 exportlog() {
  [ -f /root/iscsitarget.log ] && [ `stat -c %s /root/iscsitarget.log` -gt 5242880 ] && mv -f /root/iscsitarget.log /root/iscsitarget.log.1
  echo "`date '+%F %T'` $myhost pool $pool volume $vol address $ipaddr initiator $target: $1" >> /root/iscsitarget.log
@@ -112,8 +112,6 @@ mapped() { targetcli $acl ls | grep -qF "block/$diskids "; }
 # This_lun_is_not_mapped (an empty initiator list): no initiator, nothing to map and no failure
 nomap=0
 [ "$target" = This_lun_is_not_mapped ] && nomap=1
-wasmapped=0
-[ $nomap -eq 0 ] && mapped && wasmapped=1
 for try in 1 2 3
 do
  [ $nomap -eq 1 ] && break
@@ -133,10 +131,9 @@ mapfail=0
 [ $nomap -eq 1 ] || mapped || { mapfail=1; echo "$diskids could not be mapped to $target"; }
 if [ $mapfail -eq 1 ]; then
  notexported "could not be mapped to the initiator"
-elif [ $nomap -eq 0 ]; then
+else
+ # the export itself is logged by lunlog.py from VolumeCheck.py
  rm -f /root/iscsitarget.failed.$vol.$target
- # a LUN that was already mapped before this run is not a new export
- [ $wasmapped -eq 1 ] || exportlog "exported as mapped_lun`targetcli $acl ls | sed -n "s/.*o- mapped_lun\([0-9]*\) .*block\/$diskids .*/\1/p" | head -1`"
 fi
 /pace/lunmap.py record $pool $vol
 targetcli iscsi/iqn${iqn}/${tpg} set attribute demo_mode_write_protect=0 

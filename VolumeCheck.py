@@ -7,6 +7,7 @@ from etcddel import etcddel as dels
 #from broadcasttolocal import broadcasttolocal 
 from time import time as stamp
 import lunmap
+import lunlog
 from glob import glob
 import json
 from concurrent.futures import ThreadPoolExecutor
@@ -338,6 +339,10 @@ def iscsi(etcds, replis):
    tried.setdefault(f[2], []).append(f[1])
  for ip in tried:
   subprocess.run(['/pace/iscsiportal.py','publish',ip,'--tried',','.join(tried[ip])])
+ try:
+  lunlog.record(vols)
+ except Exception as e:
+  print('lunlog failed', e)
 
 def _runto(cmd, timeout=10, out=True):
     # r9b (validator r9 V7): (returncode, stdout) or None when the command did not end in <timeout> s.  The child is killed
