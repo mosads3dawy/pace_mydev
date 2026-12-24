@@ -12,7 +12,8 @@ def synckeys(fromhost, tohost, fromkey, tokey):
  fromlist=get(fromhost,fromkey,'--prefix')
  dels(tohost,tokey,'--prefix')
  if '_1' in fromlist:
-  exit()
+  # nothing to copy for this key: go on (exit() here silently ended the whole syncall at the first empty kind)
+  return
  for item in fromlist:
   lefti = item[0].replace(fromkey,tokey)
   righti = item[1]
