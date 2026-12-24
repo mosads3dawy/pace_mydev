@@ -79,7 +79,9 @@ def reonline():
     key = pool+' '+path
     if not os.path.exists(path) or time.time() - last.get(key, [0, ''])[0] < RETRYSECS:
      continue
-    rc, out = run(['/usr/sbin/zpool', 'online', pool, path], 60)
+    # the whole disk, not the partition: with autoexpand=on zpool relabels, and on a -part1 name that fails
+    # ('cannot relabel ...: unable to read disk capacity', lab finding)
+    rc, out = run(['/usr/sbin/zpool', 'online', pool, re.sub(r'-part[0-9]+$', '', path)], 60)
     time.sleep(3)
     _, after = run(['/usr/sbin/zpool', 'status', '-P', pool], 30)
     now = legstate(after, path) + (' resilvering' if 'resilver in progress' in after else '')
