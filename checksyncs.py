@@ -746,12 +746,31 @@ def tombstonesonreturn(leaderip, myhostip):
         else:
             print('tombstone kept (only here)', key)
 
+def actpoolonreturn(leaderip, myhostip):
+    # QSD5.390 (lab finding with test 3110): a take over gives the pool a new id (zpool reguid) and publishes ActPool/<pool>.
+    # A node that was away never got it (an etcdonly kind, not copied on return) and at its next take over imported the pool by
+    # the retired id: an old, replaced disk, the newer data lost.  So on return every ActPool/ of the leader is copied here.
+    # Nothing is deleted and nothing is written to the leader.
+    try:
+        values = get(leaderip, 'ActPool/', '--prefix')
+    except Exception as e:
+        print('actpoolonreturn: no read', e)
+        return
+    for item in values:
+        if not isinstance(item, tuple) or len(item) != 2 or not str(item[0]).startswith('ActPool/') or not _alive(item[1]):
+            continue
+        key, value = str(item[0]), str(item[1])
+        if str(get(myhostip, key)[0]) != value:
+            put(myhostip, key, value)
+            print('actpool copied from the leader', key, value)
+
 def restetcd(leader,leaderip, myhost,myhostip):
     print('restetcd is',leader,leaderip,myhost,myhostip)
     if myhost == leader:
         return
     tombstonesonreturn(leaderip, myhostip)
     nextleadonreturn(leaderip, myhostip)
+    actpoolonreturn(leaderip, myhostip)
     for sync in wholeetcd :
         if sync == 'Partnr':
             synckeys(leaderip, myhostip, 'Partner', 'Partner')
