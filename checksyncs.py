@@ -221,6 +221,13 @@ def doinitsync(leader,leaderip,myhost, myhostip, syncinfo,pullsync='pullavail',p
  return
 
 
+def synclog(line):
+ try:
+  with open('/root/syncall.log','a') as f:
+   f.write(line+'\n')
+ except OSError as e:
+  print('synclog:', e)
+
 def syncall(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
  global syncs, syncanitem, forReceivers, etcdonly, allsyncs
  # The requests that are pending NOW are covered by the initial syncs below (those copy the leader's
@@ -234,8 +241,16 @@ def syncall(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
 
  allinitials = get(leaderip,'sync','initial')
  myinitials = [ x for x in allinitials if 'initial' in str(x)  and '/request/dhcp' not in str(x) ] 
+ kinds, failed = set(x[0].split('/')[1] for x in myinitials), set()
+ synclog('syncall of %s from %s: %d initial kinds' % (myhost, leaderip, len(kinds)))
  for syncinfo in myinitials:
-   doinitsync(leader,leaderip,myhost,myhostip, syncinfo,pullsync)
+   kind = syncinfo[0].split('/')[1]
+   try:
+    doinitsync(leader,leaderip,myhost,myhostip, syncinfo,pullsync)
+   except Exception as e:
+    failed.add(kind)
+    print('syncall: initial sync failed', kind, repr(e))
+ synclog('syncall done, %d kinds copied%s' % (len(kinds-failed), ', failed: '+' '.join(sorted(failed)) if failed else ''))
 
  for done in otherrequests:
       put(leaderip,done[0]+'/'+myhost,done[1])
