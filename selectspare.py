@@ -672,6 +672,11 @@ def spare2(*args):
         faultyreplaceflag = solvefaultyreplace(raid)
         if faultyreplaceflag > 0:
             continue
+        # A stripe has no redundancy: moving a healthy leg to another disk protects nothing. It never ended either: putzpool
+        # lists the first leg of a stripe as 'NA', so it was no candidate and a free disk replaced it on every pass, also
+        # while that replace was running (QC test 10 step 7, id 264).  A leg that really failed is still handled below.
+        if 'stripe' in raid['name'] and all(x['changeop'] in ['ONLINE','NA'] for x in raid['disklist'] if 'replac' not in x['name']):
+            continue
         diskwindow = alldisks.copy()
         for disk in raid['disklist']:
             if 'dm-' not in disk['name'] and disk['changeop'] in ['ONLINE']:
