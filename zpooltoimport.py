@@ -323,17 +323,6 @@ def peersilent(pool, host, ip):
  since = silentsince(mark, now)
  return now - since >= OWNERDOWNSECS
 
-def trackpeers():
- # QSD5.413 (QC 654 / 6257): the OWNERDOWNSECS wait used to start at the first by-scan attempt, long after the owner had
- # stopped answering, so a take-over missed the 2 minute limit.  Every round now pings the other partners, so the silent
- # period is counted from when a partner really went silent.  The wait itself and the reset by any answer are unchanged.
- for x in get(leaderip, 'ActivePartners', '--prefix'):
-  if not isinstance(x, tuple) or len(x) < 2 or len(str(x[0]).split('/')) < 2:
-   continue
-  host, ip = str(x[0]).split('/')[1], str(x[1])
-  if host not in ('', myhost):
-   peersilent('', host, ip)
-
 def peersclear(pool):
  # By-scan import only: EVERY other host in ActivePartners/ must be either ready with a published hosts/<h>/current that does not
  # list the pool, or silent to ping for OWNERDOWNSECS.  Otherwise (a live peer may hold the pool): no import this round.
@@ -442,7 +431,6 @@ def importround(*args):
  nextpools=get(leaderip, 'poolnxt', '--prefix') 
  if 'not reachable' in str(nextpools):
         return
- trackpeers()
  needtoimport=[ x for x in nextpools if myhost in str(x)] 
  pools = [v for k,v in getall(leaderip)['pools'].items()]
  mypools = [v  for v in pools if v['host'] == myhost ]

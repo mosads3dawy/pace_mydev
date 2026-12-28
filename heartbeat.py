@@ -223,6 +223,13 @@ def leadernextlead(knowns):
 
 def hostlost(host, hostip):
                 global etcd, leader ,leaderip, myhost, myhostip, nextleader, nextleaderip
+                # QSD5.413 (QC 654 / 6257): a by-scan import waits until a lost owner has been silent to ping for a full period; the
+                # period used to start at the first import attempt, after the take-over work.  It starts here, where the loss is seen.
+                try:
+                 from zpooltoimport import peersilent
+                 peersilent('', host, hostip)
+                except Exception as e:
+                 print('hostlost: could not start the silent period of', host, e)
                 with open('/root/heartproblem','a') as f:
                         f.write('nmap:\n'+host+' '+hostip)
 
