@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-import subprocess, sys
+import subprocess, sys, fcntl
 import os, atexit
 from logqueue import queuethis
 from etcdgetpy import etcdget as get
@@ -69,16 +69,18 @@ def reqorder(item):
  val = str(item[1])
  if '_initial_' in val:
   return 0
+ # QSD5.420: log rows are copied after the pending changes; each one used to take its turn between two user changes
+ behind = 10**20 if 'sync/log/' in str(item[0]) else 0
  last = val.split('_')[-1]
  try:
   if '.' in last:
-   return int(float(last)*1000000000)
+   return behind + int(float(last)*1000000000)
   n = int(last)
  except ValueError:
   return 0
  while 0 < n < 100000000000000000:     # seconds / milliseconds / microseconds -> nanoseconds
   n *= 1000
- return n
+ return behind + n
 
 def insync(leaderip, leader):
     print('checking in sync -------------------')
@@ -91,16 +93,22 @@ def insync(leaderip, leader):
     if isinsync == 1:
         allsyncs=get(leaderip,'sync','--prefix')
         allsyncs=[x for x in allsyncs if 'initial' not in x[0] ]
+        # QSD5.420 (QC 671 step 3): remove every finished request group in this pass; one per pass (2 s apart) kept the
+        # sign red long after a burst of changes had been applied on every node
+        removed = []
         for sync in allsyncs:
             # sync/cversion requests are no longer handled here; scripts that still post them must not block insync
+            if sync[1] in removed:
+                continue
             syncgroup = [ x for x in allsyncs if sync[1] in x[1] and 'cversion' not in x[0] ]
             initrequest = [ x for x in syncgroup if 'request/dhcp' not in x[0] ]
             if len(syncgroup) > 0 and len(initrequest) == 0 :
                 print('to delete', sync,'syncgroup',len(syncgroup),'initrequest',len(initrequest))
                 dels(leaderip,'sync',sync[1])
+                removed.append(sync[1])
                 print('some syncs not to initialize or remove')
                 isinsync = 0
-                break
+                continue
             if len(syncgroup) > 0:
                 print('syncgroup:',syncgroup)
                 print("some nodes didn't sync completely")
@@ -475,6 +483,7 @@ def syncrequest(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
     print('multiple requests',myrequests)
     myrequests.sort(key=reqorder, reverse=False)
  print('myrequests are', myrequests)
+ added = []
  for syncinfo in myrequests:
   evacuateflag = 0
   flag = 1
@@ -584,6 +593,10 @@ def syncrequest(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
         except subprocess.CalledProcessError as e:
          print('HostManualconfig'+sync.upper()+' failed (exit '+str(e.returncode)+'): '+e.output.decode('utf-8','replace'))
          result=''
+       elif sync == 'UsrChange' and '_'.join(str(stamp).split('_')[1:-1]) in added:
+        # QSD5.420: the user was added in this pass with the groups the leader holds now, which is newer than this
+        # request; applying it again cost several seconds per user
+        print('user change already applied by the add:', stamp)
        elif sync in ['UsrChange', 'GrpChange']:
         cmdline = '/TopStor/'+opers[0]+' '+leaderip+' '+" ".join(opers[2:-1])+' '+'pullsync'
         print('cmdline',cmdline)
@@ -593,6 +606,7 @@ def syncrequest(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
         if 'Add' in opers[0]:
             if 'user' in sync:
                oneusersync('Add',opers[2],'pullavail') 
+               added.append(opers[2])
             else:
                onegroupsync('Add',opers[2],'pullavail') 
         elif 'Del' in opers[0]:
@@ -820,5 +834,10 @@ if __name__=='__main__':
  
     grpfninit(leader,leaderip, myhost,myhostip)
     usrfninit(leader,leaderip, myhost,myhostip)
+    if sys.argv[1] == 'syncrequest':
+        # QSD5.420: hosts/syncnow starts a pass while the looper's pass may be running; both then applied the same
+        # requests (a user removed and added again)
+        lock = open('/tmp/checksyncs.syncrequest.lock','w')
+        fcntl.flock(lock, fcntl.LOCK_EX)
     synctypes[sys.argv[1]](leader,leaderip, myhost,myhostip)
 
