@@ -483,6 +483,19 @@ def syncrequest(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
     print('multiple requests',myrequests)
     myrequests.sort(key=reqorder, reverse=False)
  print('myrequests are', myrequests)
+ def acknowledge(syncleft, stamp):
+  if 'sync' in pullsync:
+   put(leaderip,pullsync+syncleft+'/'+myhost, stamp)
+  else:
+   put(leaderip,syncleft+'/'+myhost, stamp)
+  if myhost != leader:
+   put(myhostip, syncleft+'/'+myhost, stamp)
+   put(myhostip, syncleft, stamp)
+  else:
+   put(myhostip, syncleft+'/'+myhost, stamp)
+ def logdone(copy, syncleft, stamp):
+  copy.wait()
+  acknowledge(syncleft, stamp)
  added = []
  logcopies = []
  for syncinfo in myrequests:
@@ -532,9 +545,10 @@ def syncrequest(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
         logid=opers[0]+"_"+opers[1]
         cmdline="/TopStor/synclogs.sh  "+leaderip+" "+etcdip+" "+logid+" "+opers[1]
         # QSD5.420: log rows come last (reqorder) and do not depend on each other: copy up to 8 at a time
-        logcopies.append(subprocess.Popen(cmdline.split(), stderr=subprocess.STDOUT))
+        logcopies.append((subprocess.Popen(cmdline.split(), stderr=subprocess.STDOUT), syncleft, stamp))
+        flag = 0        # acknowledged once the copy has ended: synclogs.sh deletes this node's mark as its last action
         if len(logcopies) >= 8:
-          logcopies.pop(0).wait()
+          logdone(*logcopies.pop(0))
       elif 'bond' in sync:
         synckeys(leaderip, myhostip, sync, sync)
         cmdline ="/TopStor/syncbonds.sh "+etcdip
@@ -651,20 +665,10 @@ def syncrequest(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
     print('there is a sync that is not defined:',sync)
     continue
    if flag == 1 and evacuateflag == 0:
-    if 'sync' in pullsync:
-        put(leaderip,pullsync+syncleft+'/'+myhost, stamp)
-    else:
-        put(leaderip,syncleft+'/'+myhost, stamp)
-   if myhost != leader and flag == 1 and evacuateflag == 0:
-    print(';;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;')
-    put(myhostip, syncleft+'/'+myhost, stamp)
-    put(myhostip, syncleft, stamp)
-   if myhost == leader  and flag == 1 and evacuateflag == 0:
-    print('2;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;')
-    put(myhostip, syncleft+'/'+myhost, stamp)
+    acknowledge(syncleft, stamp)
      
  for copy in logcopies:
-  copy.wait()
+  logdone(*copy)
  if myhost != leader and 'pullsync' not in pullsync:
   # QSD5.352 fix17 (QC 628): re-add the groups this member missed (a lost or wrongly finished add request)
   try:
