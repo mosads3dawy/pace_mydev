@@ -203,7 +203,7 @@ def leadernextlead(knowns):
   nodeevent('Partsu01', 'info', host, ip)
   # QSD5.423 (QC 677): give the returned node the log rows written while it was away
   try:
-   subprocess.run(['docker','exec','etcdclient','/TopStor/logmerge.py',ip,myhost],
+   subprocess.run(['/TopStor/logmerge.py',ip,myhost],          # on the host: the log is not mounted in etcdclient
                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
   except Exception as e:
    print('log send to', host, e)
