@@ -153,7 +153,11 @@ chapclear() {
 }
 chapclear iscsi/iqn${iqn}/${tpg}   # the old hard-coded tpg pair
 if [ $nochap -eq 0 ]; then
- targetcli iscsi/iqn${iqn}/${tpg}/acls/$target set auth userid=$chapuser password=$chappas >/dev/null
+ # QSD5.412 (QC 653 / 6250): the secret is written to configfs by the shell itself.  Given to targetcli it was recorded in
+ # clear text by targetcli's debug log (/root/.targetcli/log.txt).
+ aclauth=/sys/kernel/config/target/iscsi/iqn${iqn}/tpgt_${tpg#tpg}/acls/$target/auth
+ printf '%s' "$chapuser" > $aclauth/userid
+ printf '%s' "$chappas" > $aclauth/password
  targetcli iscsi/iqn${iqn}/${tpg} set attribute authentication=1
  echo chap on for $target
 else
