@@ -156,6 +156,8 @@ if [ $nochap -eq 0 ]; then
  # QSD5.412 (QC 653 / 6250): the secret is written to configfs by the shell itself.  Given to targetcli it was recorded in
  # clear text by targetcli's debug log (/root/.targetcli/log.txt).
  aclauth=/sys/kernel/config/target/iscsi/iqn${iqn}/tpgt_${tpg#tpg}/acls/$target/auth
+ # LIO may keep an initiator name in lower case
+ [ -d $aclauth ] || aclauth=/sys/kernel/config/target/iscsi/iqn${iqn}/tpgt_${tpg#tpg}/acls/`echo "$target" | tr 'A-Z' 'a-z'`/auth
  printf '%s' "$chapuser" > $aclauth/userid
  printf '%s' "$chappas" > $aclauth/password
  targetcli iscsi/iqn${iqn}/${tpg} set attribute authentication=1
