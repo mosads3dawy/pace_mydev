@@ -302,7 +302,14 @@ def localscan(pool, poolid):
   return False
  return scanimportable(res.stdout.decode('utf-8','replace'), pool, poolid)
 
-def peersilent(pool, host, ip):
+def forgetsilence(host):
+ # the host answered a probe: the silent period, if one was running, is over
+ try:
+  os.remove('/root/zpooltoimport-peerdown.'+host)
+ except OSError:
+  pass
+
+def peersilent(pool, host, ip, wait=0):
  # True when <host> (ip) has not answered a ping for OWNERDOWNSECS in a row (mark file per host); any answer resets it
  mark = '/root/zpooltoimport-peerdown.'+host
  answered = False
@@ -321,7 +328,13 @@ def peersilent(pool, host, ip):
    pass
   return False
  since = silentsince(mark, now)
- return now - since >= OWNERDOWNSECS
+ left = OWNERDOWNSECS - (now - since)
+ # QSD5.413 (QC 654): a round takes about 30 s (disk scans), so a period that is nearly over is waited out here and
+ # checked again with a new ping, instead of one more full round
+ if 0 < left <= wait:
+  sleep(left + 0.5)
+  return peersilent(pool, host, ip)
+ return left <= 0
 
 def peersclear(pool):
  # By-scan import only: EVERY other host in ActivePartners/ must be either ready with a published hosts/<h>/current that does not
@@ -352,7 +365,7 @@ def peersclear(pool):
    guardlog('pool '+pool+': partner '+host+' has no usable address and no published current: no by-scan import in this round')
    clear = False
    continue
-  if peersilent(pool, host, ip):
+  if peersilent(pool, host, ip, wait=30):
    guardlog('pool '+pool+': partner '+host+' '+ip+' silent for '+str(OWNERDOWNSECS)+' s, not a holder')
    continue
   guardlog('pool '+pool+': partner '+host+' '+ip+' answers or was silent < '+str(OWNERDOWNSECS)+' s and has no published current'
@@ -521,6 +534,9 @@ def importround(*args):
      nomemberhere(pool, poolline, owner)
      continue
     if not peersclear(pool):
+     continue
+    if str(get(leaderip,'poolnxt/'+pool)[0]) != myhost or str(get(leaderip,'destroying/'+pool)[0]) != '_1':
+     guardlog('pool '+pool+': skipped: withdrawn or destroyed while the silent period was waited out')
      continue
     impdir = BYID
     byscan = True
