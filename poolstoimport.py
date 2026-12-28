@@ -1,11 +1,42 @@
 #!/usr/bin/python3
 import subprocess, json,sys
-from os import listdir
+from os import listdir, replace
+from time import time as stamp
 from logqueue import queuethis, initqueue
 from etcdput import etcdput as put
 from etcdgetpy import etcdget as get 
 from etcddel import etcddel as dels 
 from os.path import getmtime
+# QSD5.422 (QC 675 step 1): 'zpool import' reads the labels of every disk; run on every round it is several MB/s of reads on
+# an idle cluster.  Its output is used again for SCANSECS, and only while the ready nodes, the imported pools and the disks
+# seen here are unchanged: a node that is lost, a pool imported or destroyed here, or a new disk is scanned for at once.
+SCANCACHE = '/root/poolstoimport.scan'
+SCANSECS = 30
+
+def importscan(readyhosts):
+ try:
+  pools = subprocess.run(['/sbin/zpool','list','-H','-o','name'],stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30).stdout
+  key = str(sorted(str(x) for x in readyhosts))+str(sorted(pools.split()))+str(sorted(listdir('/dev/disk/by-id/')))
+ except (OSError, subprocess.TimeoutExpired):
+  key = None
+ try:
+  with open(SCANCACHE) as f:
+   old = json.load(f)
+  if key and old['key'] == key and 0 <= stamp()-old['at'] < SCANSECS:
+   return old['out'].encode('latin-1')
+ except (OSError, ValueError, KeyError):
+  pass
+ at = stamp()
+ done = subprocess.run(['/sbin/zpool','import'],stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+ try:
+  if key:
+   with open(SCANCACHE+'.tmp','w') as f:
+    json.dump({'key': key, 'at': at, 'out': done.stdout.decode('latin-1')}, f)
+   replace(SCANCACHE+'.tmp', SCANCACHE)
+ except OSError:
+  pass
+ return done.stdout
+
 def getpoolstoimport():
  global leader, leaderip, myhost, myip
  sitechange=0
@@ -13,8 +44,7 @@ def getpoolstoimport():
  replaceflag = 0
  readyhosts=get(myip, 'ready','--prefix')
  knownpools=[f for f in listdir('/TopStordata/') if 'pdhcp' in f and 'pree' not in f ]
- cmdline='/sbin/zpool import '
- result=subprocess.run(cmdline.split(),stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+ result=importscan(readyhosts)
  sty=str(result)[2:][:-3].replace('\\t','').split('\\n')
  cmdline='/bin/lsscsi -is'
  result=subprocess.run(cmdline.split(),stdout=subprocess.PIPE).stdout
