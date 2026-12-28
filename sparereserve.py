@@ -14,7 +14,7 @@
 #     ready node whose current id, ActPool/<pool>, is another one; a deleted pool, destroyedpool/<pool>);
 #   a pool operation that was just requested uses it (leader key pendingdisk/<disk>, written by fapi);
 #   anything above cannot be determined (fail closed).
-import glob, os, re, subprocess, sys
+import glob, json, os, re, subprocess, sys
 from time import sleep, time as stamp
 from etcdgetpy import etcdget as get
 
@@ -23,6 +23,11 @@ PENDINGSECS = 300
 DESTROYED = '2'          # POOL_STATE_DESTROYED in a label
 RESERVELOG = '/root/sparereserve.log'
 RESERVENOW = '/root/sparereserve.now'
+# QSD5.422 (QC 675 step 1): every pass read the label of every free disk again, several MB/s of reads on an idle cluster.
+# The periodic filter of the free list may use a label read within LABELSECS; a check made right before a disk is used
+# reads the disk (and refreshes the cache).  A label that could not be read is never cached.
+LABELCACHE = '/root/sparereserve.labels'
+LABELSECS = 120
 
 def run(args, secs):
  # (rc, stdout, stderr); rc None when the command is missing or did not end in time
@@ -45,7 +50,34 @@ def hasgpt(base):
   return False
  return b'EFI PART' in (head[512:520], head[4096:4104])
 
-def labels(name):
+def cacheread():
+ try:
+  with open(LABELCACHE) as f:
+   return json.load(f)
+ except (OSError, ValueError):
+  return {}
+
+def labels(name, maxage=0):
+ base = BYID+name
+ cache = cacheread()
+ if maxage and os.path.exists(base):
+  row = cache.get(name)
+  if row and 0 <= stamp()-row[0] < maxage and row[1] == partitions(base):
+   return [tuple(c) for c in row[2]]
+ claims = readlabels(name)
+ if claims is None:
+  cache.pop(name, None)
+ else:
+  cache[name] = [stamp(), partitions(base), claims]
+ try:
+  with open(LABELCACHE+'.tmp', 'w') as f:
+   json.dump(cache, f)
+  os.replace(LABELCACHE+'.tmp', LABELCACHE)
+ except OSError:
+  pass
+ return claims
+
+def readlabels(name):
  # [(pool, guid, state)] of the ZFS labels on disk <name>; None when they cannot be read
  base = BYID+name
  if not os.path.exists(base):
@@ -94,7 +126,7 @@ def rows(leaderip, prefix):
    out[str(row[0])[len(prefix):]] = str(row[1])
  return out
 
-def reserved(leaderip, allinfo, names, log=False):
+def reserved(leaderip, allinfo, names, log=False, maxage=0):
  # {disk name: reason} for those of <names> that must not be used now
  names = list(names)
  why = {}
@@ -131,7 +163,7 @@ def reserved(leaderip, allinfo, names, log=False):
     if stamp() - since < PENDINGSECS:
      why[n] = 'used by a pending pool operation'
      continue
-    claims = labels(n)
+    claims = labels(n, maxage)
     if claims is None:
      why[n] = 'unknown: its label cannot be read on this node'
      continue

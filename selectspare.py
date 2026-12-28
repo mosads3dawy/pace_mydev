@@ -16,7 +16,7 @@ from copy import deepcopy
 from allphysicalinfo import getall 
 from time import sleep
 from sendhost import sendhost
-from sparereserve import reserved
+from sparereserve import reserved, LABELSECS
 from time import time as stamp
 #from syncpools import syncmypools
 os.environ['ETCDCTL_API']= '3'
@@ -655,7 +655,7 @@ def spare2(*args):
     if disk['changeop'] in ['free']:
        alldisks[disk['name']] = disk.copy() 
  # QX-534: a disk that only looks free (a leg of another pool, of a pool to be taken over, ...) is not offered
- for name in reserved(leaderip, allinfo, alldisks, log=True):
+ for name in reserved(leaderip, allinfo, alldisks, log=True, maxage=LABELSECS):
     alldisks.pop(name, None)
  for raidname in allinfo['raids']:
     raid = allinfo['raids'][raidname]
