@@ -201,6 +201,12 @@ def leadernextlead(knowns):
  readyseen = set(names)
  for host, ip in new:
   nodeevent('Partsu01', 'info', host, ip)
+  # QSD5.423 (QC 677): give the returned node the log rows written while it was away
+  try:
+   subprocess.run(['docker','exec','etcdclient','/TopStor/logmerge.py',ip,myhost],
+                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+  except Exception as e:
+   print('log send to', host, e)
  if len(others) == 0:
   return
  current = str(get(leaderip,'nextlead/er')[0])
