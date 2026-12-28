@@ -484,6 +484,7 @@ def syncrequest(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
     myrequests.sort(key=reqorder, reverse=False)
  print('myrequests are', myrequests)
  added = []
+ logcopies = []
  for syncinfo in myrequests:
   evacuateflag = 0
   flag = 1
@@ -530,7 +531,10 @@ def syncrequest(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
       elif 'log' in sync:
         logid=opers[0]+"_"+opers[1]
         cmdline="/TopStor/synclogs.sh  "+leaderip+" "+etcdip+" "+logid+" "+opers[1]
-        result=subprocess.run(cmdline.split(), stderr=subprocess.STDOUT)
+        # QSD5.420: log rows come last (reqorder) and do not depend on each other: copy up to 8 at a time
+        logcopies.append(subprocess.Popen(cmdline.split(), stderr=subprocess.STDOUT))
+        if len(logcopies) >= 8:
+          logcopies.pop(0).wait()
       elif 'bond' in sync:
         synckeys(leaderip, myhostip, sync, sync)
         cmdline ="/TopStor/syncbonds.sh "+etcdip
@@ -659,6 +663,8 @@ def syncrequest(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
     print('2;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;')
     put(myhostip, syncleft+'/'+myhost, stamp)
      
+ for copy in logcopies:
+  copy.wait()
  if myhost != leader and 'pullsync' not in pullsync:
   # QSD5.352 fix17 (QC 628): re-add the groups this member missed (a lost or wrongly finished add request)
   try:
@@ -724,6 +730,7 @@ def syncrequest(leader,leaderip,myhost, myhostip,pullsync='pullavail'):
  return     
 
      
+
 def _alive(val):
     return str(val) not in ('_1', '-1', '', 'None')
 
