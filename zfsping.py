@@ -249,14 +249,14 @@ def remknownproc():
 #  print('EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE')
 
 def activeusersproc():
- global leader, myhost
+ global leaderip, myhost
  try:
-  activeusers(leader, myhost)
+  activeusers(leaderip, myhost)
  except Exception as e:
   print('EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE')
   print(' in activeusers:',e)
   with open('/root/pingerr','a') as f:
-   f.write(e)
+   f.write(str(e)+'\n')
   print('EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE')
 
 def spaceopti():
@@ -267,7 +267,7 @@ def spaceopti():
 
 #loopers = [ addknownproc, remknownproc, activeusersproc, iscsiwatchdogproc, putzpoolproc, addactiveproc, selectimportproc, zpooltoimportproc , volumecheckproc, selectspareproc , syncrequestproc ]
 loopers = [ zpooltoimportproc, selectspareproc , putzpoolproc, spaceopti, croncallproc ]
-loopers = [  putzpoolproc, spaceopti ]
+loopers = [  putzpoolproc, spaceopti, activeusersproc ]
 #loopers = [ zpooltoimportproc, volumecheckproc, selectspareproc , putzpoolproc]
 
 def CommonTask(task):
