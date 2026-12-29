@@ -220,6 +220,7 @@ def seenbyscan(impdir, poolid):
 # the pool of a dead owner through memberimportdir(); 6cf82638 (fix20) had removed the plain 'zpool import <id>' of QSD5.352.
 BYID = '/dev/disk/by-id'
 OWNERDOWNSECS = 60
+OWNERPUBLISHSECS = 120
 MARKSTALESECS = 180  # a silent mark whose last check is older than this restarts the wait (upstream f372086d, 36ae1d26)
 
 def silentsince(mark, now):
@@ -246,6 +247,26 @@ def silentsince(mark, now):
  except OSError:
   pass
  return since
+
+def ownerstillholds(pool, owner):
+ # QC 698: DGsetPool records pools/<pool> = the creator and the standby is named at once, but the pools list (hosts/<h>/current)
+ # shows a new pool only some seconds later.  On VM/physical nodes with the same hostid 'zpool import' does not refuse a pool
+ # that is active on another node, so the standby imported a pool 3 s after it was created (both nodes held it).  A recorded
+ # owner that is another node, ready and answering ping, gets OWNERPUBLISHSECS to publish the pool before it is imported.  A
+ # dead owner (not ready, or silent to ping) causes no wait.
+ mark = '/root/zpooltoimport-ownerready.'+pool
+ if owner in ('', '_1', '-1', 'None', myhost):
+  return False
+ if 'ready/'+owner+"'" not in str(get(leaderip, 'ready', '--prefix')):
+  return False
+ ip = str(get(leaderip, 'ActivePartners/'+owner)[0])
+ try:
+  if subprocess.run(['ping','-c','2','-W','1',ip],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=8).returncode != 0:
+   return False
+ except (OSError, subprocess.TimeoutExpired):
+  return False
+ now = stamp()
+ return now - silentsince(mark, now) < OWNERPUBLISHSECS
 
 def scanimportable(out, pool, poolid):
  # pure parser of 'zpool import -d <dir>' output: True when exactly ONE listed pool has this NAME and this exact numeric ID, a
@@ -504,6 +525,9 @@ def importround(*args):
     continue
    if ownedbylivepeer(pool):
     guardlog('pool '+pool+': skipped: a live node owns it')
+    continue
+   if ownerstillholds(pool, owner):
+    guardlog('pool '+pool+': skipped: its recorded owner '+owner+' is ready and has not published it yet')
     continue
    print('pool to be imported now', pool)
    # the assignment may have been withdrawn since the list was read (DGdestroyPool exports the pool for a moment): a pool that
