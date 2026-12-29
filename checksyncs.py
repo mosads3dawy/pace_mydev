@@ -820,6 +820,8 @@ def restetcd(leader,leaderip, myhost,myhostip):
             synckeys(leaderip, myhostip, 'Partner', 'Partner')
         else:
             synckeys(leaderip,myhostip, sync,sync)
+    # QSD5.424 (QC 678): nothing else copies cversion/ to a returning node (sync/cversion requests are not handled any more)
+    synckeys(leaderip, myhostip, 'cversion/', 'cversion/')
     # QSD5.365: users and groups created or changed on the leader while this node was down were never copied to it: the
     # request is pruned once the ActivePartners acked (this node was not one) and only syncall (initial requests) ran the
     # full user/group copy. A returning node ('syncrequests only') now runs it too, like a joining one.
