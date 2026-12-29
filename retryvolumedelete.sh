@@ -57,7 +57,9 @@ attempt_volume_deletion() {
 
 entry=$(/pace/etcdget.py $leaderip cVolToDelete/$myhost)
 
-if [[ "$entry" == "_1" || -z "$entry" ]]; then
+# QC 698: during a takeover etcd is away for a moment; etcdget.py then prints "not reachable" and "_1".  That is a failed
+# read, not a volume entry: the key stays and the next round reads it again.
+if [[ "$entry" == "_1" || -z "$entry" || "$entry" == "not reachable"* ]]; then
     exit 0
 fi
 
