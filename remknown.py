@@ -66,7 +66,9 @@ def remknown(*args):
     if kn[1] in str(nextone):
      etcddel(leaderip, 'nextlead/er')
      dosync(leader,'sync/nextlead/Del_nextlead_--prefix/request','nextlead_'+stamp)
-    logmsg.sendlog('Partst02','warning','system', kn[0].replace('known/',''))
+    lost = kn[0].replace('known/','')
+    alias = str(get(leaderip, 'alias/'+lost)[0]).replace('@','')   # QC 707: the node is named by its alias
+    logmsg.sendlog('Partst02','warning','system', lost if alias in ('','_1','-1','None') or ' ' in alias else alias)
     etcddel(leaderip, 'ready/'+kn[0].replace('known/',''))
     dosync(leader,'sync/ready/Del_ready::_'+thelost+'/request','ready_'+stamp)
     etcddel(leaderip, 'running'+kn[0].replace('known/',''))
