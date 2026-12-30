@@ -657,6 +657,16 @@ def spare2(*args):
  # QX-534: a disk that only looks free (a leg of another pool, of a pool to be taken over, ...) is not offered
  for name in reserved(leaderip, allinfo, alldisks, log=True, maxage=LABELSECS):
     alldisks.pop(name, None)
+ # QC 712: nor is a disk the user offlined (actionOnDisk.py).  Once the user has put it into another pool the mark is dropped.
+ for key in get(leaderip, 'useroffline/', '--prefix'):
+    if not str(key[0]).startswith('useroffline/'):
+        continue
+    name, frompool = str(key[0]).split('/', 1)[1], str(key[1])
+    nowpool = str(allinfo['disks'].get(name, {}).get('pool', 'pree'))
+    if nowpool not in ('pree', frompool):
+        dels(leaderip, 'useroffline/'+name)
+        continue
+    alldisks.pop(name, None)
  for raidname in allinfo['raids']:
     raid = allinfo['raids'][raidname]
     # QSD5.345: the free list AND the spare-cache list (raid 'cache' of the pseudo pool 'pree', putzpool.py) are not raids of
