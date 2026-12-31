@@ -12,7 +12,7 @@ def mapping(acls, name):
     # {initiator: mapped LUN number} of the volume <name> in the 'targetcli ls .../acls' text
     found, iqn = {}, None
     for line in acls.split('\n'):
-        m = re.search(r'o- (\S+) \.*\s*\[Mapped LUNs:', line)
+        m = re.search(r'o- (\S+) \.*\s*\[[^\]]*Mapped LUNs:', line)
         if m:
             iqn = m.group(1).lower()
             continue

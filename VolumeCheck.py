@@ -295,7 +295,9 @@ def unmapped(res, targets):
                           stdout=subprocess.PIPE,stderr=subprocess.DEVNULL).stdout.decode('utf-8')
     mapped, iqn = {}, None
     for line in acls.split('\n'):
-        m = re.search(r'o- (\S+) \.*\s*\[Mapped LUNs:', line)
+        # QSD5.434 (test 3056): the ACL of a CHAP volume is listed as '[1-way auth, Mapped LUNs: 1]'; without the auth
+        # words every CHAP LUN looked unmapped and was exported again on every pass, also in the middle of a change
+        m = re.search(r'o- (\S+) \.*\s*\[[^\]]*Mapped LUNs:', line)
         if m:
             iqn = m.group(1).lower()
             mapped[iqn] = ''
