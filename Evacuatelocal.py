@@ -77,12 +77,12 @@ def setall(hostn,*arg):
      # QC 2979 (QX-382 step 1): a follower evacuation never logged Evacuaesu01 (the sendlog in Evacuate.py / Evacuateleader.py is
      # commented out, Evacuatebyleader.py covers only the leader evacuating itself).  Logged here once, by the leader only,
      # after the cleanup; the request is acknowledged by every node but only the leader reaches this line.
-     try:
-      import logmsg
-      logmsg.initlog(leaderip, myhost)
-      logmsg.sendlog('Evacuaesu01','info',arg[-1] if arg else 'admin',hostn)
-     except Exception as e:
-      print('evacuate: success log not sent', repr(e)[:120])
+     # QSD5.433 (QC 2979 again): 'import logmsg' here loaded the old /pace/logmsg.py, which only sets 'notification' and writes
+     # no log row.  Use the product logger /TopStor/logmsg.py (in etcdclient, as the calls above do), which stores the row.
+     cmdline=['docker','exec','etcdclient','/TopStor/logmsg.py','Evacuaesu01','info',arg[-1] if arg else 'admin',hostn]
+     result=subprocess.run(cmdline,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+     if result.returncode != 0:
+      print('evacuate: success log not sent', result.stderr.decode('utf-8','replace')[-120:])
 
 if __name__=='__main__':
  setall(*sys.argv[1:])
